@@ -2,7 +2,11 @@ package seal_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"time"
 
 	"github.com/luminyra/seal"
@@ -40,7 +44,7 @@ func ExampleSigner_Sign() {
 		panic(err)
 	}
 	raw, err := signer.Sign(ctx, seal.Token{
-		Subject: "customer-7", Audience: []string{"orders"}, Scopes: []string{"orders:read"},
+		Subject: "customer-7", Tenant: "store-7", Audience: []string{"orders"}, Scopes: []string{"orders:read"},
 	})
 	if err != nil {
 		panic(err)
@@ -56,8 +60,100 @@ func ExampleSigner_Sign() {
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println(claims.Subject, claims.Scopes)
-	// Output: customer-7 [orders:read]
+	fmt.Println(claims.Subject, claims.Tenant, claims.Scopes)
+	// Output: customer-7 store-7 [orders:read]
+}
+
+func ExampleToken() {
+	token := seal.Token{Subject: "customer-7", Tenant: "store-7", Audience: []string{"orders"}}
+	fmt.Println(token.Tenant, token.Audience)
+	// Output: store-7 [orders]
+}
+
+func ExampleClaims() {
+	ctx := seal.WithClaims(context.Background(), &seal.Claims{Subject: "customer-7", Tenant: "store-7"})
+	claims, ok := seal.FromContext(ctx)
+	if ok {
+		fmt.Println(claims.Subject, claims.Tenant)
+	}
+	// Output: customer-7 store-7
+}
+
+func ExampleClientConfig() {
+	cfg := seal.ClientConfig{
+		TokenURL: "https://ward.internal/oauth2/token",
+		ClientID: "orders", Scopes: []string{"orders.read"},
+	}
+	// Before constructing the source, load ClientSecret from your secret store.
+	fmt.Println(cfg.TokenURL, cfg.Scopes)
+	// Output: https://ward.internal/oauth2/token [orders.read]
+}
+
+func ExampleClientCredentials() {
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"example-only","token_type":"Bearer","expires_in":900}`)
+	}))
+	defer issuer.Close()
+	tokens, err := seal.ClientCredentials(seal.ClientConfig{
+		TokenURL: issuer.URL, ClientID: "orders", ClientSecret: "example-only",
+		Scopes: []string{"orders.read"},
+	})
+	if err != nil {
+		panic(err)
+	}
+	_, err = tokens.Token(context.Background())
+	fmt.Println("service credentials available:", err == nil)
+	// Output: service credentials available: true
+}
+
+func ExampleForward() {
+	// Use Forward(serviceTokens) to fall back to client credentials.
+	// With no fallback, only a bearer token verified by Authenticate can be used.
+	tokens := seal.Forward(nil)
+	ctx := seal.WithClaims(context.Background(), &seal.Claims{Subject: "customer-7"})
+	_, err := tokens.Token(ctx)
+	fmt.Println(errors.Is(err, seal.ErrUnauthenticated))
+	// Output: true
+}
+
+func ExampleTokenSource() {
+	var tokens seal.TokenSource = seal.Forward(nil)
+	_, err := tokens.Token(context.Background())
+	fmt.Println(errors.Is(err, seal.ErrUnauthenticated))
+	// Output: true
+}
+
+func ExampleTransport() {
+	// Use this client from a handler with a verified request context.
+	// For background work, pass a service token source to Forward.
+	client := &http.Client{Transport: &seal.Transport{Source: seal.Forward(nil)}}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://orders.internal/v1/orders", nil)
+	if err != nil {
+		panic(err)
+	}
+	_, err = client.Do(req)
+	fmt.Println(errors.Is(err, seal.ErrUnauthenticated))
+	// Output: true
+}
+
+func ExampleTransport_RoundTrip() {
+	transport := &seal.Transport{Source: seal.Forward(nil)}
+	req := httptest.NewRequest(http.MethodGet, "/orders", nil)
+	_, err := transport.RoundTrip(req)
+	fmt.Println(errors.Is(err, seal.ErrUnauthenticated))
+	// Output: true
+}
+
+func ExampleLogAttrs() {
+	// In an application, pass seal.LogAttrs to obs.NewHandler.
+	ctx := seal.WithClaims(context.Background(), &seal.Claims{Subject: "customer-7", Tenant: "store-7"})
+	for _, attr := range seal.LogAttrs(ctx) {
+		fmt.Println(attr.Key, attr.Value)
+	}
+	// Output:
+	// user.id customer-7
+	// tenant.id store-7
 }
 
 func ExampleKeyRing_Activate() {

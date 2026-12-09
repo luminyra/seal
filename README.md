@@ -71,6 +71,48 @@ Tokens default to a 15-minute lifetime with a maximum of 24 hours. A verifier
 in the issuing service can use the same ring as its key source. See
 [the signing and verification example](example_test.go).
 
+## Call other services
+
+Set `Token.Tenant` when issuing a token to include the optional `tid` claim.
+The verifier makes it available as `Claims.Tenant`. Each service verifies
+the access token it receives and uses those verified claims for identity.
+
+Use `Forward` to carry a request's verified bearer token to another service.
+For scheduled jobs and consumers, configure an OAuth 2.0 client credentials
+source as the fallback. Keep the client secret in your application's secret
+store.
+
+```go
+tokens, err := seal.ClientCredentials(seal.ClientConfig{
+    TokenURL: "https://ward.internal/oauth2/token", ClientID: id, ClientSecret: secret,
+})
+if err != nil {
+    return err
+}
+source := seal.Forward(tokens)
+unary, stream := mw.ClientChain(mw.Bearer(source))
+conn, err := rpc.Dial("disc:///orders", rpc.ClientOptions{
+    Discoverer: directory, TLS: tlsConfig,
+    UnaryInterceptors: unary, StreamInterceptors: stream,
+})
+if err != nil {
+    return err
+}
+defer conn.Close()
+
+httpClient := &http.Client{Transport: &seal.Transport{Source: source}}
+```
+
+Pass the request context to downstream calls. `mw.Bearer` replaces outgoing
+authorization metadata. `Transport` preserves an explicit Authorization header.
+Use TLS or an encrypted service mesh for the gRPC connection. The token endpoint
+uses HTTPS by default, with loopback HTTP and an explicit `AllowHTTP` option.
+The source shares refreshes across callers and can use a cached token until it
+expires if a refresh fails.
+
+Pass `seal.LogAttrs` to `obs.NewHandler` to include `user.id` and, when present,
+`tenant.id` in log records.
+
 ## Publish keys and rotate
 
 Mount `ring.Handler(0)` at your JWKS URL to serve public keys with a five-minute
