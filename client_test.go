@@ -113,7 +113,6 @@ func TestClientCredentialsResponses(t *testing.T) {
 		{"wrong type", `{"access_token":"fixture","token_type":"MAC","expires_in":90}`, "invalid client credentials", 200},
 		{"fractional expiry", `{"access_token":"fixture","token_type":"Bearer","expires_in":1.5}`, "invalid client credentials", 200},
 		{"zero expiry", `{"access_token":"fixture","token_type":"Bearer","expires_in":0}`, "invalid client credentials", 200},
-		{"large expiry", `{"access_token":"fixture","token_type":"Bearer","expires_in":10000000000}`, "invalid client credentials", 200},
 		{"oversize", strings.Repeat(" ", maxTokenResponse+1), "exceeds 1 MiB", 200},
 		{"non-JSON failure", "server refused", "HTTP 503", 503},
 		{"JSON failure", `{"error":"invalid_scope","error_description":"scope not assigned"}`, "invalid_scope scope not assigned", 403},
@@ -129,6 +128,39 @@ func TestClientCredentialsResponses(t *testing.T) {
 				t.Fatal("unexpected result for malformed or rejected token response")
 			}
 		})
+	}
+}
+
+func TestClientCredentialsLargeExpiry(t *testing.T) {
+	const value = "test-long-lived-credential"
+	const lifetime = 10_000_000_000
+	var now atomic.Int64
+	var requests atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			writeTestToken(w, value, lifetime)
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	cfg := credentialsConfig(server.URL)
+	cfg.Now = func() time.Time { return time.Unix(now.Load(), 500) }
+	source := credentials(t, cfg)
+	if got, err := source.Token(t.Context()); got != value || err != nil {
+		t.Fatal("valid long expiry was rejected")
+	}
+	now.Store(lifetime - 61)
+	if got, err := source.Token(t.Context()); got != value || err != nil || requests.Load() != 1 {
+		t.Fatal("long-lived token was refreshed before its window")
+	}
+	now.Store(lifetime - 60)
+	if got, err := source.Token(t.Context()); got != value || err != nil || requests.Load() != 2 {
+		t.Fatal("long-lived token was not refreshed within its window")
+	}
+	now.Store(lifetime)
+	if got, err := source.Token(t.Context()); got != "" || err == nil || requests.Load() != 3 {
+		t.Fatal("long-lived token was reused after expiration")
 	}
 }
 
