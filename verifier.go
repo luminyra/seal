@@ -183,11 +183,12 @@ func (v *Verifier) Authenticate(ctx context.Context, authorization string) (cont
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
 		return ctx, ErrUnauthenticated
 	}
-	claims, err := v.Verify(ctx, strings.TrimLeft(token, " "))
+	token = strings.TrimLeft(token, " ")
+	claims, err := v.Verify(ctx, token)
 	if err != nil {
 		return ctx, err
 	}
-	return WithClaims(ctx, claims), nil
+	return context.WithValue(ctx, claimsKey{}, &identity{claims: claims, token: token}), nil
 }
 
 // HTTP requires a valid Bearer token and passes its claims to next.
@@ -206,15 +207,23 @@ func (v *Verifier) HTTP(next http.Handler) http.Handler {
 
 type claimsKey struct{}
 
-// WithClaims attaches c to ctx.
+type identity struct {
+	claims *Claims
+	token  string
+}
+
+// WithClaims attaches c to ctx without attaching a bearer token.
 func WithClaims(ctx context.Context, c *Claims) context.Context {
-	return context.WithValue(ctx, claimsKey{}, c)
+	return context.WithValue(ctx, claimsKey{}, &identity{claims: c})
 }
 
 // FromContext returns the verified claims, when present.
 func FromContext(ctx context.Context) (*Claims, bool) {
-	c, _ := ctx.Value(claimsKey{}).(*Claims)
-	return c, c != nil
+	id, _ := ctx.Value(claimsKey{}).(*identity)
+	if id == nil {
+		return nil, false
+	}
+	return id.claims, id.claims != nil
 }
 
 // RequireScopes checks that the authenticated identity has every requested scope.

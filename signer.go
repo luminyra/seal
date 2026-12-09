@@ -38,6 +38,8 @@ type SignerConfig struct {
 type Token struct {
 	// Subject becomes sub. Required.
 	Subject string
+	// Tenant becomes the tid claim. Empty omits it.
+	Tenant string
 	// Audience becomes aud: a string for one value, an array for several.
 	// Required, without empty values.
 	Audience []string
@@ -51,7 +53,7 @@ type Token struct {
 	// ID becomes jti. Empty generates 16 random bytes in base64url.
 	ID string
 	// Extra holds custom claims, marshaled with encoding/json/v2. It must not
-	// contain iss, sub, aud, exp, nbf, iat, jti, scope or scp.
+	// contain iss, sub, tid, aud, exp, nbf, iat, jti, scope or scp.
 	Extra map[string]any
 }
 
@@ -92,6 +94,7 @@ func NewSigner(cfg SignerConfig) (*Signer, error) {
 type tokenClaims struct {
 	Issuer    string         `json:"iss"`
 	Subject   string         `json:"sub"`
+	Tenant    string         `json:"tid,omitempty"`
 	ExpiresAt int64          `json:"exp"`
 	NotBefore *int64         `json:"nbf,omitempty"`
 	IssuedAt  int64          `json:"iat"`
@@ -131,7 +134,7 @@ func (s *Signer) claims(t Token) (tokenClaims, error) {
 	}
 	for name := range t.Extra {
 		switch name {
-		case "iss", "sub", "aud", "exp", "nbf", "iat", "jti", "scope", "scp":
+		case "iss", "sub", "tid", "aud", "exp", "nbf", "iat", "jti", "scope", "scp":
 			return tokenClaims{}, fmt.Errorf("%w: Extra contains reserved claim %q", ErrInvalidToken, name)
 		}
 	}
@@ -155,7 +158,7 @@ func (s *Signer) claims(t Token) (tokenClaims, error) {
 		id = randomID()
 	}
 	return tokenClaims{
-		Issuer: s.cfg.Issuer, Subject: t.Subject,
+		Issuer: s.cfg.Issuer, Subject: t.Subject, Tenant: t.Tenant,
 		ExpiresAt: exp.Unix(), NotBefore: nbf, IssuedAt: iat.Unix(),
 		ID: id, Scope: scope.String(), Extra: t.Extra,
 	}, nil
