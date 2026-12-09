@@ -1,0 +1,92 @@
+<img align="right" src="https://images.luminyra.dev/luminyra/github/seal/logo.webp?v=1" alt="A brass seal stamp and a coral wax mark, each with a checkmark." width="96" height="96">
+
+# seal
+
+Issue and verify compact signed JWTs in Go 1.27 services.
+
+<p align="center">
+  <img src="https://images.luminyra.dev/luminyra/github/seal/cover.webp?v=1" alt="A teal-handled brass stamp beside a wax-sealed card on a walnut stand." width="640">
+</p>
+
+A verifier checks the signature, issuer, audience, expiration and any issued-at or not-before dates.
+RS256, ES256 and EdDSA are enabled by default. To accept HS256, explicitly
+list it in Algorithms and configure a symmetric secret of at least 32 bytes.
+
+```go
+v, err := seal.NewVerifier(seal.VerifierConfig{
+    Issuer: "https://issuer.example", Audience: []string{"orders"},
+    Keys: seal.JWKS("https://issuer.example/keys", seal.JWKSConfig{}),
+})
+if err != nil {
+    return err
+}
+mux.Handle("/orders", v.HTTP(orders))
+```
+
+Pass `v.Authenticate` to `mw.Authenticate` on the gRPC endpoint. An
+authenticated handler can retrieve the verified identity with `seal.FromContext`
+and require all its permissions with `seal.RequireScopes(ctx, "orders:write")`.
+Clients receive generic authentication errors. HTTP responds with status 401
+and a Bearer challenge. Authorization failures match `seal.ErrForbidden`.
+
+JWKS caches each trusted issuer's keys for the smaller of the configured TTL
+(default one hour) and HTTP max-age. An unknown key ID prompts a refresh after
+MinRefresh (default one minute). `StaticKeys` accepts locally managed public keys.
+
+## Sign tokens
+
+<p align="center">
+  <a href="https://images.luminyra.dev/luminyra/github/seal/demo.webp?v=1"><img src="https://images.luminyra.dev/luminyra/github/seal/demo.webp?v=1" alt="The signer issues a signed JWT and the verifier checks its signature." width="760"></a>
+</p>
+
+Generate a key with `GenerateKey` or supply a `SigningKey` backed by a
+`crypto.Signer` from your KMS or HSM. The key ring probes each key on
+registration. Pass the ring and issuer to `NewSigner`.
+
+```go
+key, err := seal.GenerateKey("EdDSA")
+if err != nil {
+    return err
+}
+ring, err := seal.NewKeyRing(key)
+if err != nil {
+    return err
+}
+signer, err := seal.NewSigner(seal.SignerConfig{
+    Issuer: "https://issuer.example", Keys: ring,
+})
+if err != nil {
+    return err
+}
+raw, err := signer.Sign(ctx, seal.Token{
+    Subject: "customer-7", Audience: []string{"orders"},
+    Scopes: []string{"orders:read"},
+})
+if err != nil {
+    return err
+}
+```
+
+Tokens default to a 15-minute lifetime with a maximum of 24 hours. A verifier
+in the issuing service can use the same ring as its key source. See
+[the signing and verification example](example_test.go).
+
+## Publish keys and rotate
+
+Mount `ring.Handler(0)` at your JWKS URL to serve public keys with a five-minute
+cache lifetime and an ETag. Use RS256, ES256 or EdDSA for verifiers that fetch
+keys over HTTP. Provision HS256 secrets directly over a trusted channel.
+
+| Step | Operation | Wait at least |
+| --- | --- | --- |
+| 1 | `Add(next)` publishes the new public key. | Until all verifiers' JWKS caches expire. The handler's default max-age is five minutes. |
+| 2 | `Activate(next.ID)` starts signing with the new key. | Until all tokens signed by the previous key expire. Allow the signer's `MaxTTL` plus the verifier's `Leeway`. |
+| 3 | `Remove(old.ID)` stops publishing the previous public key. | — |
+
+An unknown key ID can trigger an early refresh. `JWKSConfig.MinRefresh` limits
+that refresh to once per minute by default. Requests using a new key can fail
+during that interval if a verifier still caches the previous key set.
+
+Run `make check` for unit tests and runnable examples. To verify a token from
+your provider, set `ORDERS_ISSUER`, `ORDERS_JWKS_URL`, and `ORDERS_TOKEN`, then
+run `go run ./examples/verify`.
