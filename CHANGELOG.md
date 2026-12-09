@@ -2,11 +2,7 @@
 
 ## [Unreleased]
 
-Planned version: v0.1.0.
-
-### Changed
-
-- Use `coll` and `fp` internally. The public API and behavior are unchanged.
+## [0.1.0] - 2026-12-09
 
 ### Added
 
