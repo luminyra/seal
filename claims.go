@@ -16,6 +16,9 @@ import (
 type Claims struct {
 	// Subject is the sub claim.
 	Subject string
+	// Tenant is the tid claim: the tenant the subject acts in. Empty when
+	// the token has none.
+	Tenant string
 	// Issuer identifies the trusted issuer.
 	Issuer string
 	// Audience lists the token recipients.
@@ -41,7 +44,7 @@ func (v *Verifier) claims(payload []byte) (*Claims, error) {
 	}
 	var scope string
 	for name, field := range map[string]any{
-		"iss": &c.Issuer, "sub": &c.Subject, "jti": &c.ID, "scope": &scope, "scp": &c.Scopes,
+		"iss": &c.Issuer, "sub": &c.Subject, "tid": &c.Tenant, "jti": &c.ID, "scope": &scope, "scp": &c.Scopes,
 	} {
 		if raw, ok := c.Raw[name]; ok && (string(raw) == "null" || jsonv2.Unmarshal(raw, field) != nil) {
 			return nil, errors.New("invalid identity or scope claim")
