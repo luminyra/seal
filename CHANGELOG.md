@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Planned for v0.2.0
+
+- Added `Token.Tenant` and `Claims.Tenant` for the optional `tid` claim. Move any existing `tid` value from `Token.Extra` to `Token.Tenant`.
+- Retain the verified bearer token privately for `Forward`. This lets downstream calls reuse the request identity.
+- Added `TokenSource`, cached OAuth 2.0 `ClientCredentials`, and an HTTP `Transport` for outbound bearer authentication.
+- Added `LogAttrs` for the verified subject and tenant.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added
