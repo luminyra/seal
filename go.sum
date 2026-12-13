@@ -1,6 +1,6 @@
-github.com/luminyra/coll v0.1.1 h1:KcBJImCyr8E6689J76Q/M+gyWhgx3Zlk2hlB3uf1Uhc=
-github.com/luminyra/coll v0.1.1/go.mod h1:KMnbacqVKclcE2bJinFOmZBV95NnD1yRd6xuq/kY7iA=
-github.com/luminyra/errs v0.1.0 h1:HMBFRZWBA+2x3ELMNsvK6Eavsyw4XXL0j07QuobWkP0=
-github.com/luminyra/errs v0.1.0/go.mod h1:pRhRWQl+m3AOB/Z6OMiaKUYE9e4nETwJUPhWcsCWf9c=
-github.com/luminyra/fp v0.2.0 h1:nWIpHla+9Nr973LWCqbcbEjLcQHidRFDxisS19KvN+M=
-github.com/luminyra/fp v0.2.0/go.mod h1:PGgq34zIDXOg9MEN59SwlUvdlk0i7164DnqtDK+xYXA=
+github.com/luminyra/coll v0.1.2 h1:B5M4L97SoAKq3v9c8dU8gbfcUUCKtajZwD79IwZM+Hw=
+github.com/luminyra/coll v0.1.2/go.mod h1:KMnbacqVKclcE2bJinFOmZBV95NnD1yRd6xuq/kY7iA=
+github.com/luminyra/errs v0.2.0 h1:PRsmHChQ80yEfVVqBaqJVEXpW9/qd+FQqdAO9VDayB8=
+github.com/luminyra/errs v0.2.0/go.mod h1:pRhRWQl+m3AOB/Z6OMiaKUYE9e4nETwJUPhWcsCWf9c=
+github.com/luminyra/fp v0.3.0 h1:1pTdDi2gYOiZmXLiSzztl6QW+Ug6bxKJWpCMPjlMT+E=
+github.com/luminyra/fp v0.3.0/go.mod h1:PGgq34zIDXOg9MEN59SwlUvdlk0i7164DnqtDK+xYXA=
