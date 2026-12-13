@@ -2,7 +2,11 @@
 
 ## [Unreleased]
 
-### Planned for v0.2.0
+## [0.2.0] - 2026-12-14
+
+Released as `v0.2.0`.
+
+### Changed
 
 - Added `Token.Tenant` and `Claims.Tenant` for the optional `tid` claim. Move any existing `tid` value from `Token.Extra` to `Token.Tenant`.
 - Retain the verified bearer token privately for `Forward`. This lets downstream calls reuse the request identity.
