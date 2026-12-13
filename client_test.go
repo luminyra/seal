@@ -156,7 +156,9 @@ func TestClientCredentialsLargeExpiry(t *testing.T) {
 		t.Fatal("long-lived token was refreshed before its window")
 	}
 	now.Store(day - 60)
-	if got, err := source.Token(t.Context()); got != value || err != nil || requests.Load() != 2 {
+	got, err := source.Token(t.Context())
+	waitRefresh(source)
+	if got != value || err != nil || requests.Load() != 2 {
 		t.Fatal("long-lived token was not refreshed within its window")
 	}
 	now.Store(day)
@@ -193,6 +195,7 @@ func TestClientCredentialsCacheAndRedaction(t *testing.T) {
 			assertToken := func(wantCalls int64) {
 				t.Helper()
 				token, err := source.Token(t.Context())
+				waitRefresh(source)
 				if err != nil || token != original || calls.Load() != wantCalls {
 					t.Fatal("cached token or refresh count was incorrect")
 				}
@@ -215,6 +218,73 @@ func TestClientCredentialsCacheAndRedaction(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// waitRefresh waits for the background refresh of source, if any.
+func waitRefresh(source TokenSource) {
+	s := source.(*credentialSource)
+	s.mu.Lock()
+	call := s.refresh
+	s.mu.Unlock()
+	if call != nil {
+		<-call.done
+	}
+}
+
+// Within the refresh window a caller gets the cached token at once, even
+// while the token endpoint hangs, and a failed refresh is retried at most
+// every credentialRetryDelay.
+func TestClientCredentialsRefreshWindowDoesNotBlock(t *testing.T) {
+	const value = "test-window-credential"
+	var calls atomic.Int64
+	hang := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch calls.Add(1) {
+		case 1:
+			writeTestToken(w, value, 900)
+		case 2:
+			select {
+			case <-hang:
+			case <-r.Context().Done():
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	defer server.Close()
+	defer close(hang)
+	var elapsed atomic.Int64
+	cfg := credentialsConfig(server.URL)
+	cfg.Now = func() time.Time { return time.Unix(0, elapsed.Load()) }
+	source := credentials(t, cfg)
+	token := func() {
+		t.Helper()
+		if got, err := source.Token(t.Context()); got != value || err != nil {
+			t.Fatalf("token %q: %v", got, err)
+		}
+	}
+	token()
+	elapsed.Store(int64(14 * time.Minute))
+	for range 10 {
+		token() // the second request hangs; callers do not wait for it
+	}
+	hang <- struct{}{}
+	waitRefresh(source)
+	if calls.Load() != 2 {
+		t.Fatalf("requests %d", calls.Load())
+	}
+	elapsed.Add(int64(credentialRetryDelay - time.Nanosecond))
+	token()
+	if calls.Load() != 2 {
+		t.Fatalf("retried before the delay: requests %d", calls.Load())
+	}
+	elapsed.Add(int64(time.Nanosecond))
+	token()
+	waitRefresh(source)
+	if calls.Load() != 3 {
+		t.Fatalf("not retried after the delay: requests %d", calls.Load())
 	}
 }
 

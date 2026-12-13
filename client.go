@@ -78,8 +78,11 @@ const (
 
 // ClientCredentials returns a TokenSource that fetches and caches OAuth 2.0
 // client credentials tokens, refreshing them shortly before expiration, and
-// at least once a day however long the server says they last.
-// Concurrent callers share one request and can cancel their waits independently.
+// at least once a day however long the server says they last. While the
+// cached token is still valid, callers get it at once and the refresh runs in
+// the background, retried at most every five seconds if it fails. Once it
+// has expired, concurrent callers share one request and can cancel their
+// waits independently.
 func ClientCredentials(cfg ClientConfig) (TokenSource, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("seal: invalid client configuration: %w", err)
@@ -125,6 +128,7 @@ type credentialSource struct {
 	mu      sync.Mutex
 	cached  *cachedToken
 	refresh *credentialRefresh
+	retry   time.Time // earliest next early refresh after a failure
 }
 
 type credentialRequest struct {
@@ -146,23 +150,35 @@ type credentialRefresh struct {
 	err   error
 }
 
+// credentialRetryDelay is the pause after a failed refresh while the cached
+// token is still valid, so a slow or failing token endpoint is not asked on
+// every request.
+const credentialRetryDelay = 5 * time.Second
+
 func (s *credentialSource) Token(ctx context.Context) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	s.mu.Lock()
+	now := s.now()
 	cached := s.cached
-	if cached != nil && cached.validAt(s.now().Add(cached.advance)) {
+	if cached != nil && cached.validAt(now.Add(cached.advance)) {
 		s.mu.Unlock()
 		return cached.value, nil
 	}
+	valid := cached != nil && cached.validAt(now)
 	call := s.refresh
-	if call == nil {
+	if call == nil && (!valid || !now.Before(s.retry)) {
 		call = &credentialRefresh{done: make(chan struct{})}
 		s.refresh = call
 		go s.fetch(context.WithoutCancel(ctx), call, cached)
 	}
 	s.mu.Unlock()
+	// Within the refresh window the cached token is still good: refresh in
+	// the background rather than make the caller wait for the endpoint.
+	if valid {
+		return cached.value, nil
+	}
 
 	select {
 	case <-ctx.Done():
@@ -173,9 +189,6 @@ func (s *credentialSource) Token(ctx context.Context) (string, error) {
 		}
 		if call.token != nil {
 			return call.token.value, nil
-		}
-		if cached != nil && cached.validAt(s.now()) {
-			return cached.value, nil
 		}
 		return "", call.err
 	}
@@ -189,6 +202,8 @@ func (s *credentialSource) fetch(ctx context.Context, call *credentialRefresh, p
 	defer s.mu.Unlock()
 	if token != nil {
 		s.cached = token
+	} else {
+		s.retry = s.now().Add(credentialRetryDelay)
 	}
 	call.token, call.err = token, err
 	s.refresh = nil

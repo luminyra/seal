@@ -141,8 +141,10 @@ Pass the request context to downstream calls. `mw.Bearer` replaces outgoing
 authorization metadata. `Transport` preserves an explicit Authorization header.
 Use TLS or an encrypted service mesh for the gRPC connection. The token endpoint
 uses HTTPS by default, with loopback HTTP and an explicit `AllowHTTP` option.
-The source shares refreshes across callers and can use a cached token until it
-expires if a refresh fails.
+The source refreshes a token in the background shortly before it expires,
+keeps handing out the cached token meanwhile, and retries a failed refresh
+every five seconds until the token expires. Callers wait only when no valid
+token is cached, and then share one request.
 
 Pass `seal.LogAttrs` to `obs.NewHandler` to include `user.id` and, when present,
 `tenant.id` in log records.
