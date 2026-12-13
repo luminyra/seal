@@ -52,8 +52,32 @@ type KeySource interface {
 type staticKeys map[string]any
 
 // StaticKeys copies a key-ID mapping. Use the empty ID for tokens without kid.
+// Each value must be an *rsa.PublicKey of at least 2048 bits, a P-256
+// *ecdsa.PublicKey, an ed25519.PublicKey, or a []byte HS256 secret of at
+// least 32 bytes; NewVerifier rejects any other value.
 // Treat verification keys as immutable after publication.
 func StaticKeys(keys map[string]any) KeySource { return staticKeys(maps.Clone(keys)) }
+
+// check reports a value that can never verify a signature.
+func (keys staticKeys) check() error {
+	for _, key := range keys {
+		var ok bool
+		switch k := key.(type) {
+		case *rsa.PublicKey:
+			ok = k != nil && k.N != nil && k.N.BitLen() >= 2048
+		case *ecdsa.PublicKey:
+			ok = k != nil && k.Curve == elliptic.P256() && k.X != nil && k.Y != nil
+		case ed25519.PublicKey:
+			ok = len(k) == ed25519.PublicKeySize
+		case []byte:
+			ok = len(k) >= sha256.Size
+		}
+		if !ok {
+			return fmt.Errorf("seal: unsupported static verification key of type %T", key)
+		}
+	}
+	return nil
+}
 
 // Key looks up a configured verification key by its key ID.
 func (keys staticKeys) Key(_ context.Context, kid, _ string) (any, error) {

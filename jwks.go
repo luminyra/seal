@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,8 +31,13 @@ type JWKSConfig struct {
 	// while refreshing it fails. Zero selects one hour; a negative value
 	// rejects every token once the key set expires and cannot be refreshed.
 	MaxStale time.Duration `yaml:"max_stale" json:"max_stale" env:"MAX_STALE" default:"1h" usage:"how long an expired key set stays in use while refreshing fails; negative for not at all"`
+	// AllowHTTP permits a plain http URL whose host is not a loopback
+	// address, such as inside a service mesh that encrypts traffic. Without
+	// it the URL, and any redirect, must use https.
+	AllowHTTP bool `yaml:"allow_http" json:"allow_http" env:"ALLOW_HTTP" usage:"permit a plain http JWKS URL"`
 	// Client performs key-set requests. Nil selects a client with a
-	// ten-second timeout. It is not configurable.
+	// ten-second timeout. Its redirects must meet the same URL rule. It is
+	// not configurable.
 	Client *http.Client `yaml:"-" json:"-"`
 	// Now supplies the current time. Nil uses time.Now. It is not
 	// configurable.
@@ -64,6 +70,7 @@ const (
 type remoteKeys struct {
 	url    string
 	cfg    JWKSConfig
+	urlErr error // why url cannot be used, reported by NewVerifier and fetch
 	cfgErr error // why cfg is invalid, reported by NewVerifier
 
 	mu      sync.Mutex
@@ -92,7 +99,11 @@ type verificationKey struct {
 // up to MaxStale after expiry, and fetches are retried at most every five
 // seconds, or every MinRefresh if that is shorter, and lookups that the key
 // set cannot answer report the fetch error rather than ErrUnauthenticated.
-func JWKS(url string, cfg JWKSConfig) KeySource {
+//
+// The URL must be absolute and use https, unless its host is a loopback
+// address or AllowHTTP is set; NewVerifier rejects any other. Symmetric
+// (oct) keys in the fetched set are ignored.
+func JWKS(rawURL string, cfg JWKSConfig) KeySource {
 	invalid := cfg.Validate()
 	if cfg.TTL <= 0 {
 		cfg.TTL = time.Hour
@@ -104,21 +115,41 @@ func JWKS(url string, cfg JWKSConfig) KeySource {
 		cfg.MaxStale = time.Hour
 	}
 	cfg.MaxStale = max(cfg.MaxStale, 0)
-	if cfg.Client == nil {
-		cfg.Client = &http.Client{Timeout: jwksRequestTimeout}
+	client := http.Client{Timeout: jwksRequestTimeout}
+	if cfg.Client != nil {
+		client = *cfg.Client
 	}
+	next := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if !secureURL(req.URL, cfg.AllowHTTP) {
+			return errors.New("seal: JWKS redirect to a URL without HTTPS")
+		}
+		if next != nil {
+			return next(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("seal: stopped after 10 JWKS redirects")
+		}
+		return nil
+	}
+	cfg.Client = &client
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	s := &remoteKeys{url: url, cfg: cfg}
+	s := &remoteKeys{url: rawURL, cfg: cfg}
+	if u, err := url.Parse(rawURL); err != nil || !u.IsAbs() || u.Hostname() == "" {
+		s.urlErr = errors.New("seal: an absolute JWKS URL with a host is required")
+	} else if !secureURL(u, cfg.AllowHTTP) {
+		s.urlErr = errors.New("seal: the JWKS URL must use HTTPS or explicitly permitted HTTP")
+	}
 	if invalid != nil {
 		s.cfgErr = fmt.Errorf("seal: invalid JWKS configuration: %w", invalid)
 	}
 	return s
 }
 
-// check reports a configuration that NewVerifier should reject.
-func (s *remoteKeys) check() error { return s.cfgErr }
+// check reports a URL or configuration that NewVerifier should reject.
+func (s *remoteKeys) check() error { return errors.Join(s.urlErr, s.cfgErr) }
 
 // Key resolves kid for alg, refreshing the cached key set when it has expired
 // or, within the rate limit, when it lacks kid.
@@ -202,6 +233,9 @@ func (k verificationKey) forAlgorithm(alg string) (any, error) {
 }
 
 func (s *remoteKeys) fetch(ctx context.Context) (map[string]verificationKey, time.Duration, error) {
+	if s.urlErr != nil {
+		return nil, 0, s.urlErr
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.url, nil)
 	if err != nil {
 		return nil, 0, fmt.Errorf("seal: invalid JWKS URL: %w", err)
@@ -224,7 +258,9 @@ func (s *remoteKeys) fetch(ctx context.Context) (map[string]verificationKey, tim
 	}
 	keys := make(map[string]verificationKey, len(set.Keys))
 	for _, j := range set.Keys {
-		if k := j.verificationKey(); k.value != nil {
+		// A secret published over HTTP is no secret: verify HS256 only
+		// with keys provisioned directly through StaticKeys.
+		if k := j.verificationKey(); k.value != nil && k.alg != "HS256" {
 			if _, found := keys[j.KID]; found {
 				return nil, 0, errors.New("seal: ambiguous key identifier in JWKS")
 			}

@@ -480,3 +480,95 @@ func TestJWKSMaxStale(t *testing.T) {
 		})
 	}
 }
+
+func TestJWKSRejectsInsecureURLsAndRedirects(t *testing.T) {
+	cfg := testConfig()
+	for _, tc := range []struct {
+		url   string
+		allow bool
+		ok    bool
+	}{
+		{"https://issuer.example/keys", false, true},
+		{"http://127.0.0.1:8080/keys", false, true},
+		{"http://[::1]/keys", false, true},
+		{"http://localhost/keys", false, true},
+		{"http://issuer.internal/keys", true, true},
+		{"http://issuer.internal/keys", false, false},
+		{"ftp://issuer.example/keys", true, false},
+		{"/keys", true, false},
+		{":bad", true, false},
+	} {
+		cfg.Keys = JWKS(tc.url, JWKSConfig{AllowHTTP: tc.allow})
+		if _, err := NewVerifier(cfg); (err == nil) != tc.ok {
+			t.Errorf("%s allow %v: %v", tc.url, tc.allow, err)
+		}
+		if !tc.ok {
+			if _, err := cfg.Keys.Key(t.Context(), "", "EdDSA"); err == nil || errors.Is(err, ErrUnauthenticated) {
+				t.Errorf("%s fetched: %v", tc.url, err)
+			}
+		}
+	}
+
+	var plain atomic.Int32
+	insecure := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		plain.Add(1)
+		fmt.Fprintf(w, `{"keys":[%s]}`, okp("orders"))
+	}))
+	defer insecure.Close()
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/keys" {
+			http.Redirect(w, r, "/moved", http.StatusFound)
+			return
+		}
+		// 10.0.0.1 is not a loopback address, but the request reaches
+		// the plain server through the test transport.
+		http.Redirect(w, r, "http://10.0.0.1/keys", http.StatusFound)
+	}))
+	defer secure.Close()
+	client := secure.Client()
+	base := client.Transport.(*http.Transport).Clone()
+	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "10.0.0.1" {
+			r = r.Clone(r.Context())
+			r.URL.Host = strings.TrimPrefix(insecure.URL, "http://")
+		}
+		return base.RoundTrip(r)
+	})
+	for _, allow := range []bool{false, true} {
+		s := JWKS(secure.URL+"/keys", JWKSConfig{Client: client, AllowHTTP: allow})
+		_, err := s.Key(t.Context(), "orders", "EdDSA")
+		if (err == nil) != allow {
+			t.Fatalf("redirect to http, allow %v: %v", allow, err)
+		}
+	}
+	if plain.Load() != 1 {
+		t.Fatalf("plain requests %d", plain.Load())
+	}
+	stop := errors.New("no redirects")
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return stop }
+	if _, err := JWKS(secure.URL+"/keys", JWKSConfig{Client: client}).Key(t.Context(), "orders", "EdDSA"); !errors.Is(err, stop) {
+		t.Fatal("ignored the client's redirect policy:", err)
+	}
+	loop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/again", http.StatusFound)
+	}))
+	defer loop.Close()
+	if _, err := JWKS(loop.URL, JWKSConfig{}).Key(t.Context(), "orders", "EdDSA"); err == nil || !strings.Contains(err.Error(), "10 JWKS redirects") {
+		t.Fatal(err)
+	}
+}
+
+func TestJWKSIgnoresSymmetricKeys(t *testing.T) {
+	client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		fmt.Fprintf(w, `{"keys":[{"kty":"oct","kid":"shared","k":%q},%s]}`, b64([]byte(secret)), okp("orders"))
+		return w.Result(), nil
+	})}
+	s := JWKS("https://issuer.example/keys", JWKSConfig{Client: client})
+	if _, err := s.Key(t.Context(), "shared", "HS256"); err != ErrUnauthenticated {
+		t.Fatal("accepted a fetched HS256 secret:", err)
+	}
+	if _, err := s.Key(t.Context(), "orders", "EdDSA"); err != nil {
+		t.Fatal(err)
+	}
+}

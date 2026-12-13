@@ -34,7 +34,11 @@ JWKS caches each trusted issuer's keys for the smaller of the configured TTL
 minute) unless TTL is shorter, so `no-cache` does not mean a request per token.
 An unknown key ID prompts a refresh at most once per MinRefresh. If a refresh
 fails, the previous keys stay in use for up to `MaxStale` (default one hour)
-after they expire, and the fetch is retried every five seconds. `StaticKeys` accepts locally managed public keys.
+after they expire, and the fetch is retried every five seconds. The JWKS URL
+must use HTTPS, unless its host is a loopback address or `AllowHTTP` is set,
+and redirects must too. Symmetric (`oct`) keys in a fetched set are ignored.
+`StaticKeys` accepts locally managed public keys; `NewVerifier` rejects a
+value of an unsupported type or size.
 
 `VerifierConfig`, `JWKSConfig` and `ClientConfig` carry tags for
 [conf](https://github.com/luminyra/conf) and YAML, with `ClientSecret` marked

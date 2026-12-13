@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -80,6 +81,18 @@ func TestNewVerifier(t *testing.T) {
 		func(c *VerifierConfig) { c.Keys = nil },
 		func(c *VerifierConfig) { c.Algorithms = []string{"none"} },
 		func(c *VerifierConfig) { c.Leeway = -1 },
+		func(c *VerifierConfig) { c.Keys = StaticKeys(map[string]any{"": ed25519.PublicKey{}}) },
+		func(c *VerifierConfig) { c.Keys = StaticKeys(map[string]any{"": (*ecdsa.PublicKey)(nil)}) },
+		func(c *VerifierConfig) {
+			c.Keys = StaticKeys(map[string]any{"": &ecdsa.PublicKey{Curve: elliptic.P384()}})
+		},
+		func(c *VerifierConfig) { c.Keys = StaticKeys(map[string]any{"": (*rsa.PublicKey)(nil)}) },
+		func(c *VerifierConfig) {
+			c.Keys = StaticKeys(map[string]any{"": &rsa.PublicKey{N: big.NewInt(65537), E: 3}})
+		},
+		func(c *VerifierConfig) { c.Keys = StaticKeys(map[string]any{"": []byte(nil)}) },
+		func(c *VerifierConfig) { c.Keys = StaticKeys(map[string]any{"": secret}) },
+		func(c *VerifierConfig) { c.Keys = StaticKeys(map[string]any{"": rsa.PublicKey{}}) },
 	} {
 		c := testConfig()
 		change(&c)
@@ -110,7 +123,7 @@ func TestVerifyRejectsAlgorithmKeyMismatch(t *testing.T) {
 		alg string
 		key any
 	}{
-		{"HS256", priv.Public()}, {"EdDSA", []byte(secret)}, {"ES256", []byte(secret)}, {"RS256", []byte(secret)}, {"EdDSA", ed25519.PublicKey{}}, {"ES256", (*ecdsa.PublicKey)(nil)}, {"RS256", (*rsa.PublicKey)(nil)}, {"HS256", []byte(nil)},
+		{"HS256", priv.Public()}, {"EdDSA", []byte(secret)}, {"ES256", []byte(secret)}, {"RS256", []byte(secret)},
 	} {
 		c := testConfig()
 		c.Algorithms = []string{item.alg}
