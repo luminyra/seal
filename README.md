@@ -30,8 +30,11 @@ Clients receive generic authentication errors. HTTP responds with status 401
 and a Bearer challenge. Authorization failures match `seal.ErrForbidden`.
 
 JWKS caches each trusted issuer's keys for the smaller of the configured TTL
-(default one hour) and HTTP max-age. An unknown key ID prompts a refresh after
-MinRefresh (default one minute). `StaticKeys` accepts locally managed public keys.
+(default one hour) and HTTP max-age, but at least MinRefresh (default one
+minute) unless TTL is shorter, so `no-cache` does not mean a request per token.
+An unknown key ID prompts a refresh at most once per MinRefresh. If a refresh
+fails, the previous keys stay in use for up to `MaxStale` (default one hour)
+after they expire, and the fetch is retried every five seconds. `StaticKeys` accepts locally managed public keys.
 
 `VerifierConfig`, `JWKSConfig` and `ClientConfig` carry tags for
 [conf](https://github.com/luminyra/conf) and YAML, with `ClientSecret` marked
