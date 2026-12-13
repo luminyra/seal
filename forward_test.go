@@ -121,3 +121,81 @@ func TestLogAttrs(t *testing.T) {
 		}
 	}
 }
+
+func TestTransportRedirects(t *testing.T) {
+	seen := make(chan string, 1)
+	record := func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusNoContent)
+	}
+	other := httptest.NewServer(http.HandlerFunc(record))
+	defer other.Close()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/local", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/target", http.StatusFound) })
+	mux.HandleFunc("/remote", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/target", http.StatusFound)
+	})
+	mux.HandleFunc("/elsewhere", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, strings.Replace(other.URL, "127.0.0.1", "localhost", 1)+"/target", http.StatusFound)
+	})
+	mux.HandleFunc("/target", record)
+	api := httptest.NewServer(mux)
+	defer api.Close()
+	client := &http.Client{Transport: &Transport{Source: tokenSourceFunc(func(context.Context) (string, error) {
+		return "user-token", nil
+	})}}
+	for _, tc := range []struct {
+		path, explicit, want string
+	}{
+		{"/local", "", "Bearer user-token"},
+		{"/remote", "", ""},
+		{"/elsewhere", "", ""},
+		// An explicit header is left to http.Client, which keeps it when
+		// only the port changes.
+		{"/local", "Bearer explicit", "Bearer explicit"},
+		{"/remote", "Bearer explicit", "Bearer explicit"},
+		{"/elsewhere", "Bearer explicit", ""},
+	} {
+		req, _ := http.NewRequest(http.MethodGet, api.URL+tc.path, nil)
+		if tc.explicit != "" {
+			req.Header.Set("Authorization", tc.explicit)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := <-seen; got != tc.want {
+			t.Errorf("%s with %q: redirect target saw %q, want %q", tc.path, tc.explicit, got, tc.want)
+		}
+	}
+}
+
+func TestSameOrigin(t *testing.T) {
+	redirected := func(from, to string) *http.Request {
+		first := httptest.NewRequest(http.MethodGet, from, nil)
+		next := httptest.NewRequest(http.MethodGet, to, nil)
+		next.Response = &http.Response{Request: first}
+		return next
+	}
+	chain := redirected("https://api.example/a", "https://api.example/b")
+	last := httptest.NewRequest(http.MethodGet, "https://evil.example/c", nil)
+	last.Response = &http.Response{Request: chain}
+	for _, tc := range []struct {
+		r    *http.Request
+		want bool
+	}{
+		{httptest.NewRequest(http.MethodGet, "https://api.example/a", nil), true},
+		{redirected("https://api.example/a", "https://API.example:443/b"), true},
+		{redirected("http://api.example/a", "http://api.example:80/b"), true},
+		{redirected("https://api.example/a", "http://api.example/b"), false},
+		{redirected("https://api.example/a", "https://api.example:8443/b"), false},
+		{redirected("https://api.example/a", "https://www.api.example/b"), false},
+		{chain, true},
+		{last, false},
+	} {
+		if got := sameOrigin(tc.r); got != tc.want {
+			t.Errorf("%s: got %v", tc.r.URL, got)
+		}
+	}
+}

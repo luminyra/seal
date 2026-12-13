@@ -138,7 +138,9 @@ httpClient := &http.Client{Transport: &seal.Transport{Source: source}}
 ```
 
 Pass the request context to downstream calls. `mw.Bearer` replaces outgoing
-authorization metadata. `Transport` preserves an explicit Authorization header.
+authorization metadata. `Transport` preserves an explicit Authorization header,
+and adds its token after a redirect only when the scheme and host, port
+included, match the original request.
 Use TLS or an encrypted service mesh for the gRPC connection. The token endpoint
 uses HTTPS by default, with loopback HTTP and an explicit `AllowHTTP` option.
 The source refreshes a token in the background shortly before it expires,
