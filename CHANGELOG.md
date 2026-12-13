@@ -8,6 +8,7 @@
 - Retain the verified bearer token privately for `Forward`. This lets downstream calls reuse the request identity.
 - Added `TokenSource`, cached OAuth 2.0 `ClientCredentials`, and an HTTP `Transport` for outbound bearer authentication.
 - Added `LogAttrs` for the verified subject and tenant.
+- Added `ParseKeyRing`, which loads a `KeyRing` from PEM-encoded PKCS #8 private keys, choosing each key's algorithm from its type. The first key signs and the rest are published for verification, for rotation.
 
 ## [0.1.0] - 2026-12-09
 

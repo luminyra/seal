@@ -67,6 +67,17 @@ if err != nil {
 }
 ```
 
+Keys kept in configuration load with `ParseKeyRing`, which reads PEM-encoded
+PKCS #8 private keys, as `openssl genpkey` writes them, and picks each key's
+algorithm from its type: P-256 for ES256, Ed25519 for EdDSA and RSA of at least
+2048 bits for RS256. The first key signs; the others are published for
+verification only, so rotation is putting a new key first and dropping the old
+one once its tokens have expired.
+
+```go
+ring, err := seal.ParseKeyRing([]byte(cfg.SigningKeys))
+```
+
 Tokens default to a 15-minute lifetime with a maximum of 24 hours. A verifier
 in the issuing service can use the same ring as its key source. See
 [the signing and verification example](example_test.go).

@@ -2,6 +2,10 @@ package seal_test
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -194,4 +198,17 @@ func ExampleKeyRing_Activate() {
 	// active orders-current
 	// active orders-next
 	// retired orders-current
+}
+
+func ExampleParseKeyRing() {
+	// The PEM would come from configuration, written by
+	// "openssl genpkey -algorithm ed25519".
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	der, _ := x509.MarshalPKCS8PrivateKey(key)
+	ring, err := seal.ParseKeyRing(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(ring.Active() != "")
+	// Output: true
 }
