@@ -30,7 +30,17 @@ import (
 var ErrUnauthenticated = errors.New("seal: unauthenticated")
 
 // ErrForbidden indicates insufficient scopes on an authenticated request.
-var ErrForbidden = errs.New("seal: forbidden", errs.Code.Attr("SEAL_FORBIDDEN"))
+// Its Forbidden method tells a transport that does not import seal, such
+// as github.com/luminyra/trans/rpc/mw, to answer PermissionDenied rather
+// than Unauthenticated.
+var ErrForbidden error = forbidden{errs.New("seal: forbidden", errs.Code.Attr("SEAL_FORBIDDEN"))}
+
+type forbidden struct{ error }
+
+func (f forbidden) Unwrap() error { return f.error }
+
+// Forbidden reports that the caller is known but lacks permission.
+func (forbidden) Forbidden() bool { return true }
 
 // KeySource selects a trusted verification key by key ID and algorithm.
 type KeySource interface {

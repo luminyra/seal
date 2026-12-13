@@ -6,7 +6,8 @@
 
 - Added `Token.Tenant` and `Claims.Tenant` for the optional `tid` claim. Move any existing `tid` value from `Token.Extra` to `Token.Tenant`.
 - Retain the verified bearer token privately for `Forward`. This lets downstream calls reuse the request identity.
-- Added `TokenSource`, cached OAuth 2.0 `ClientCredentials`, and an HTTP `Transport` for outbound bearer authentication.
+- Added `TokenSource`, cached OAuth 2.0 `ClientCredentials`, and an HTTP `Transport` for outbound bearer authentication. A client credentials token is reused for at most a day, however long `expires_in` says it lasts.
+- `ErrForbidden` has a `Forbidden() bool` method, so a transport that does not import seal can answer 403 or `PermissionDenied`. `errors.Is` and its `SEAL_FORBIDDEN` code are unchanged.
 - Added `LogAttrs` for the verified subject and tenant.
 - Added `ParseKeyRing`, which loads a `KeyRing` from PEM-encoded PKCS #8 private keys, choosing each key's algorithm from its type. The first key signs and the rest are published for verification, for rotation.
 

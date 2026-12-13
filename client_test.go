@@ -131,14 +131,15 @@ func TestClientCredentialsResponses(t *testing.T) {
 	}
 }
 
+// A token that claims to last longer than a day is reused for a day.
 func TestClientCredentialsLargeExpiry(t *testing.T) {
 	const value = "test-long-lived-credential"
-	const lifetime = 10_000_000_000
+	const day = 24 * 60 * 60
 	var now atomic.Int64
 	var requests atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if requests.Add(1) == 1 {
-			writeTestToken(w, value, lifetime)
+			writeTestToken(w, value, 10_000_000_000)
 			return
 		}
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -150,17 +151,17 @@ func TestClientCredentialsLargeExpiry(t *testing.T) {
 	if got, err := source.Token(t.Context()); got != value || err != nil {
 		t.Fatal("valid long expiry was rejected")
 	}
-	now.Store(lifetime - 61)
+	now.Store(day - 61)
 	if got, err := source.Token(t.Context()); got != value || err != nil || requests.Load() != 1 {
 		t.Fatal("long-lived token was refreshed before its window")
 	}
-	now.Store(lifetime - 60)
+	now.Store(day - 60)
 	if got, err := source.Token(t.Context()); got != value || err != nil || requests.Load() != 2 {
 		t.Fatal("long-lived token was not refreshed within its window")
 	}
-	now.Store(lifetime)
+	now.Store(day)
 	if got, err := source.Token(t.Context()); got != "" || err == nil || requests.Load() != 3 {
-		t.Fatal("long-lived token was reused after expiration")
+		t.Fatal("long-lived token was reused after a day")
 	}
 }
 

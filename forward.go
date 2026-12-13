@@ -14,6 +14,11 @@ type forwardedTokens struct {
 // Forward returns a TokenSource that supplies the bearer token used to
 // authenticate the current request, and asks fallback when there is none.
 // A nil fallback reports ErrUnauthenticated.
+//
+// The token goes on unchanged, so the downstream service accepts it only if
+// it trusts the same issuer and finds its own audience in the token: issue
+// tokens whose aud lists every service they may reach, or use a
+// ClientCredentials source for calls that act as the service itself.
 func Forward(fallback TokenSource) TokenSource {
 	return forwardedTokens{fallback: fallback}
 }

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -43,10 +42,12 @@ type ClientConfig struct {
 const (
 	tokenRequestTimeout = 10 * time.Second
 	maxTokenResponse    = 1 << 20
+	maxTokenLifetime    = 24 * time.Hour
 )
 
 // ClientCredentials returns a TokenSource that fetches and caches OAuth 2.0
-// client credentials tokens, refreshing them shortly before expiration.
+// client credentials tokens, refreshing them shortly before expiration, and
+// at least once a day however long the server says they last.
 // Concurrent callers share one request and can cancel their waits independently.
 func ClientCredentials(cfg ClientConfig) (TokenSource, error) {
 	endpoint, err := url.Parse(cfg.TokenURL)
@@ -105,22 +106,12 @@ type credentialRequest struct {
 }
 
 type cachedToken struct {
-	value      string
-	receivedAt time.Time
-	lifetime   int64
-	advance    time.Duration
+	value     string
+	expiresAt time.Time
+	advance   time.Duration
 }
 
-func (t *cachedToken) validAt(now time.Time) bool {
-	if t.lifetime <= math.MaxInt64/int64(time.Second) {
-		return now.Sub(t.receivedAt) < time.Duration(t.lifetime)*time.Second
-	}
-	// A valid seconds value can exceed the range of a nanosecond duration.
-	// Subtract Unix seconds using unsigned arithmetic to avoid overflow.
-	seconds := uint64(now.Unix()) - uint64(t.receivedAt.Unix())
-	return now.Before(t.receivedAt) || seconds < uint64(t.lifetime) ||
-		seconds == uint64(t.lifetime) && now.Nanosecond() < t.receivedAt.Nanosecond()
-}
+func (t *cachedToken) validAt(now time.Time) bool { return now.Before(t.expiresAt) }
 
 type credentialRefresh struct {
 	done  chan struct{}
@@ -234,6 +225,8 @@ func (c *credentialRequest) fetch(ctx context.Context, now func() time.Time, pre
 	if jsonErr != nil || result.Token == "" || !strings.EqualFold(result.Type, "Bearer") || result.Seconds <= 0 {
 		return nil, errors.New("seal: invalid client credentials token response")
 	}
-	advance := time.Duration(min(result.Seconds, 300)) * time.Second / 5
-	return &cachedToken{value: result.Token, receivedAt: now(), lifetime: result.Seconds, advance: advance}, nil
+	// A day at most keeps the arithmetic in range for any expires_in.
+	lifetime := time.Duration(min(result.Seconds, int64(maxTokenLifetime/time.Second))) * time.Second
+	advance := min(lifetime/5, time.Minute)
+	return &cachedToken{value: result.Token, expiresAt: now().Add(lifetime), advance: advance}, nil
 }
