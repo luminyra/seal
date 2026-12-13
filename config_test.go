@@ -1,9 +1,12 @@
 package seal
 
 import (
+	"context"
 	"errors"
+	"log/slog"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -77,5 +80,83 @@ func TestConfigTags(t *testing.T) {
 				t.Errorf("%s.%s secret tag", typ.Name(), f.Name)
 			}
 		}
+	}
+}
+
+type recordingHandler struct {
+	mu      sync.Mutex
+	records []slog.Record
+}
+
+func (h *recordingHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h *recordingHandler) Handle(_ context.Context, r slog.Record) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.records = append(h.records, r)
+	return nil
+}
+func (h *recordingHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *recordingHandler) WithGroup(string) slog.Handler      { return h }
+
+func (h *recordingHandler) levels(message string) []slog.Level {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var levels []slog.Level
+	for _, r := range h.records {
+		if r.Message == message {
+			levels = append(levels, r.Level)
+		}
+	}
+	return levels
+}
+
+// An outage logs a warning for its first failure and every tenth after
+// it, and its end once at info level.
+func TestVerifyThrottlesOutageWarnings(t *testing.T) {
+	h := &recordingHandler{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(h))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	raw := token([]byte(secret), header, payload)
+	var down bool
+	c := testConfig()
+	static := c.Keys
+	c.Keys = keySourceFunc(func(ctx context.Context, kid, alg string) (any, error) {
+		if down {
+			return nil, errors.New("connection refused")
+		}
+		return static.Key(ctx, kid, alg)
+	})
+	v := verifier(t, c)
+	down = true
+	for range 21 {
+		if _, err := v.Verify(t.Context(), raw); !errors.Is(err, ErrKeysUnavailable) {
+			t.Fatal(err)
+		}
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, _ = v.Verify(cancelled, raw)
+	down = false
+	for range 2 {
+		if _, err := v.Verify(t.Context(), raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var warnings, debugs int
+	for _, level := range h.levels("JWT verification keys unavailable") {
+		switch level {
+		case slog.LevelWarn:
+			warnings++
+		case slog.LevelDebug:
+			debugs++
+		}
+	}
+	if warnings != 3 || debugs != 19 {
+		t.Fatalf("warnings %d, debug %d", warnings, debugs)
+	}
+	if got := h.levels("JWT verification keys available again"); len(got) != 1 || got[0] != slog.LevelInfo {
+		t.Fatal(got)
 	}
 }

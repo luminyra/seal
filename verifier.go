@@ -20,24 +20,45 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/luminyra/coll"
 	"github.com/luminyra/errs"
 )
 
-// ErrUnauthenticated indicates missing or invalid credentials.
-var ErrUnauthenticated = errors.New("seal: unauthenticated")
+// ErrUnauthenticated indicates missing or invalid credentials. Its
+// HTTPStatus method returns 401.
+var ErrUnauthenticated error = statusError{errs.Sentinel("seal: unauthenticated", errs.Code.Attr("SEAL_UNAUTHENTICATED")), http.StatusUnauthorized}
 
 // ErrForbidden indicates insufficient scopes on an authenticated request.
 // Its Forbidden method tells a transport that does not import seal, such
 // as github.com/luminyra/trans/rpc/mw, to answer PermissionDenied rather
-// than Unauthenticated.
-var ErrForbidden error = forbidden{errs.New("seal: forbidden", errs.Code.Attr("SEAL_FORBIDDEN"))}
+// than Unauthenticated. Its HTTPStatus method returns 403.
+var ErrForbidden error = forbidden{statusError{errs.Sentinel("seal: forbidden", errs.Code.Attr("SEAL_FORBIDDEN")), http.StatusForbidden}}
 
-type forbidden struct{ error }
+// ErrKeysUnavailable indicates that a token could not be verified because
+// its key source failed, for example because the JWKS endpoint is down. The
+// token may well be valid, so a client should retry rather than ask for new
+// credentials. Verify wraps it together with the cause, and its HTTPStatus
+// method returns 503.
+var ErrKeysUnavailable error = statusError{errs.Sentinel("seal: verification keys unavailable", errs.Code.Attr("SEAL_KEYS_UNAVAILABLE")), http.StatusServiceUnavailable}
 
-func (f forbidden) Unwrap() error { return f.error }
+// statusError gives a sentinel the HTTP status that transports which do not
+// import seal, such as trans.Public, read from an HTTPStatus method.
+type statusError struct {
+	error
+	status int
+}
+
+func (e statusError) Unwrap() error { return e.error }
+
+// HTTPStatus returns the HTTP status code for the error.
+func (e statusError) HTTPStatus() int { return e.status }
+
+type forbidden struct{ statusError }
+
+func (f forbidden) Unwrap() error { return f.statusError }
 
 // Forbidden reports that the caller is known but lacks permission.
 func (forbidden) Forbidden() bool { return true }
@@ -45,7 +66,10 @@ func (forbidden) Forbidden() bool { return true }
 // KeySource selects a trusted verification key by key ID and algorithm.
 type KeySource interface {
 	// Key returns an RSA or ECDSA public key pointer, an Ed25519 public key,
-	// or a byte slice holding an explicitly configured HS256 secret.
+	// or a byte slice holding an explicitly configured HS256 secret. It
+	// returns an error matching ErrUnauthenticated when it has no such key;
+	// any other error means it could not tell, and Verify reports it as
+	// ErrKeysUnavailable.
 	Key(ctx context.Context, kid, alg string) (any, error)
 }
 
@@ -138,7 +162,16 @@ func (cfg VerifierConfig) Validate() error {
 
 // Verifier validates compact signed JWTs. It is safe for concurrent use when
 // its key source and clock are safe for concurrent use.
-type Verifier struct{ cfg VerifierConfig }
+type Verifier struct {
+	cfg VerifierConfig
+	// outage counts consecutive verifications that failed because the key
+	// source did, so an outage is logged at warning level only now and then.
+	outage atomic.Int64
+}
+
+// outageWarnEvery is how many consecutive key source failures pass between
+// warning records.
+const outageWarnEvery = 10
 
 // NewVerifier validates cfg and constructs a verifier.
 func NewVerifier(cfg VerifierConfig) (*Verifier, error) {
@@ -169,6 +202,11 @@ func NewVerifier(cfg VerifierConfig) (*Verifier, error) {
 
 // Verify verifies the compact JWS signature, issuer, audience, expiration,
 // and optional not-before and issued-at claims.
+//
+// An invalid token returns ErrUnauthenticated itself. When the key source
+// fails instead, for example because the JWKS endpoint is unavailable, the
+// error matches both ErrKeysUnavailable and the cause, and is logged at
+// warning level unless ctx is done.
 func (v *Verifier) Verify(ctx context.Context, token string) (*Claims, error) {
 	reject := func(reason string) (*Claims, error) {
 		slog.DebugContext(ctx, "JWT verification failed", "reason", reason)
@@ -196,8 +234,17 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*Claims, error) {
 		return reject("disallowed signing algorithm")
 	}
 	key, err := v.cfg.Keys.Key(ctx, header.KID, header.Alg)
+	if err != nil && !errors.Is(err, ErrUnauthenticated) {
+		v.keysUnavailable(ctx, err)
+		return nil, fmt.Errorf("%w: %w", ErrKeysUnavailable, err)
+	}
+	if v.outage.Load() != 0 {
+		if n := v.outage.Swap(0); n != 0 {
+			slog.InfoContext(ctx, "JWT verification keys available again", "failures", n)
+		}
+	}
 	if err != nil {
-		return reject("verification key unavailable")
+		return reject("unknown verification key")
 	}
 	signature, err := base64.RawURLEncoding.Strict().DecodeString(sig64)
 	if err != nil || !validSignature(key, header.Alg, []byte(input), signature) {
@@ -212,6 +259,22 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*Claims, error) {
 		return reject(err.Error())
 	}
 	return claims, nil
+}
+
+// keysUnavailable logs a key source failure: at warning level for the first
+// of an outage and every outageWarnEvery-th after it, at debug level
+// otherwise and when ctx is done, which says nothing about the source.
+func (v *Verifier) keysUnavailable(ctx context.Context, err error) {
+	if ctx.Err() != nil {
+		slog.DebugContext(ctx, "JWT verification keys unavailable", "error", err)
+		return
+	}
+	n := v.outage.Add(1)
+	level := slog.LevelDebug
+	if n%outageWarnEvery == 1 {
+		level = slog.LevelWarn
+	}
+	slog.Log(ctx, level, "JWT verification keys unavailable", "failures", n, "error", err)
 }
 
 func validSignature(key any, alg string, input, sig []byte) bool {
@@ -255,12 +318,19 @@ func (v *Verifier) Authenticate(ctx context.Context, authorization string) (cont
 	return context.WithValue(ctx, claimsKey{}, &identity{claims: claims, token: token}), nil
 }
 
-// HTTP requires a valid Bearer token and passes its claims to next.
+// HTTP requires a valid Bearer token and passes its claims to next. It
+// responds 401 with a Bearer challenge when the token is missing or invalid,
+// and 503 when the token cannot be verified because of ErrKeysUnavailable.
 func (v *Verifier) HTTP(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if headers := r.Header.Values("Authorization"); len(headers) == 1 {
-			if ctx, err := v.Authenticate(r.Context(), headers[0]); err == nil {
+			ctx, err := v.Authenticate(r.Context(), headers[0])
+			if err == nil {
 				next.ServeHTTP(w, r.WithContext(ctx))
+				return
+			}
+			if errors.Is(err, ErrKeysUnavailable) {
+				http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 				return
 			}
 		}

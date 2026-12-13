@@ -15,7 +15,7 @@ import (
 )
 
 // ErrInvalidToken reports a Token that cannot be signed.
-var ErrInvalidToken = errs.New("seal: invalid token", errs.Code.Attr("SEAL_INVALID_TOKEN"))
+var ErrInvalidToken = errs.Sentinel("seal: invalid token", errs.Code.Attr("SEAL_INVALID_TOKEN"))
 
 // SignerConfig defines the issuer and the token policy.
 type SignerConfig struct {

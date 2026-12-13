@@ -258,6 +258,74 @@ func TestVerifyRejectsInvalidClaims(t *testing.T) {
 	}
 }
 
+type keySourceFunc func(ctx context.Context, kid, alg string) (any, error)
+
+func (f keySourceFunc) Key(ctx context.Context, kid, alg string) (any, error) {
+	return f(ctx, kid, alg)
+}
+
+func TestVerifyReportsUnavailableKeys(t *testing.T) {
+	raw := token([]byte(secret), header, payload)
+	outage := errors.New("connection refused")
+	var lookups int
+	c := testConfig()
+	c.Keys = keySourceFunc(func(ctx context.Context, kid, alg string) (any, error) {
+		lookups++
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if lookups == 1 {
+			return nil, fmt.Errorf("lookup: %w", ErrUnauthenticated)
+		}
+		return nil, outage
+	})
+	v := verifier(t, c)
+	if _, err := v.Verify(t.Context(), raw); err != ErrUnauthenticated {
+		t.Fatal("unknown key:", err)
+	}
+	_, err := v.Verify(t.Context(), raw)
+	code, _ := errs.Code.From(err)
+	if !errors.Is(err, ErrKeysUnavailable) || !errors.Is(err, outage) || errors.Is(err, ErrUnauthenticated) || code != "SEAL_KEYS_UNAVAILABLE" {
+		t.Fatalf("outage: %v, %s", err, code)
+	}
+	if status, ok := errors.AsType[interface {
+		error
+		HTTPStatus() int
+	}](err); !ok || status.HTTPStatus() != 503 {
+		t.Fatal("no 503 status:", err)
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := v.Verify(cancelled, raw); !errors.Is(err, ErrKeysUnavailable) || !errors.Is(err, context.Canceled) {
+		t.Fatal("cancelled:", err)
+	}
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/orders", nil)
+	req.Header.Set("Authorization", "Bearer "+raw)
+	v.HTTP(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("served without verification") })).ServeHTTP(w, req)
+	if w.Code != 503 || w.Header().Get("WWW-Authenticate") != "" {
+		t.Fatal(w.Result())
+	}
+}
+
+func TestErrorsHaveHTTPStatus(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+	}{{ErrUnauthenticated, 401}, {ErrForbidden, 403}, {ErrKeysUnavailable, 503}, {fmt.Errorf("%w: insufficient scope", ErrForbidden), 403}} {
+		status, ok := errors.AsType[interface {
+			error
+			HTTPStatus() int
+		}](tc.err)
+		if !ok || status.HTTPStatus() != tc.status {
+			t.Errorf("%v: want %d", tc.err, tc.status)
+		}
+	}
+	if !errors.Is(fmt.Errorf("wrapped: %w", ErrUnauthenticated), ErrUnauthenticated) || ErrUnauthenticated.Error() != "seal: unauthenticated" {
+		t.Fatal(ErrUnauthenticated)
+	}
+}
+
 func TestAuthenticateScopesAndHTTP(t *testing.T) {
 	v := verifier(t, testConfig())
 	raw := token([]byte(secret), header, payload)

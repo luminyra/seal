@@ -28,6 +28,13 @@ authenticated handler can retrieve the verified identity with `seal.FromContext`
 and require all its permissions with `seal.RequireScopes(ctx, "orders:write")`.
 Clients receive generic authentication errors. HTTP responds with status 401
 and a Bearer challenge. Authorization failures match `seal.ErrForbidden`.
+When the key source fails, for example because the JWKS endpoint is down,
+`Verify` logs a warning, for the first failure and every tenth after it, and
+an info record when the source recovers, and returns an error matching
+`seal.ErrKeysUnavailable`
+and the cause instead of `seal.ErrUnauthenticated`, and HTTP responds with
+status 503, so clients retry rather than discard a valid token. The three
+errors have an `HTTPStatus` method returning 401, 403 and 503.
 
 JWKS caches each trusted issuer's keys for the smaller of the configured TTL
 (default one hour) and HTTP max-age, but at least MinRefresh (default one
