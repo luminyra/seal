@@ -20,23 +20,54 @@ type TokenSource interface {
 	Token(ctx context.Context) (string, error)
 }
 
-// ClientConfig configures the OAuth 2.0 client credentials grant.
+// ClientConfig configures the OAuth 2.0 client credentials grant. Its tags
+// let github.com/luminyra/conf and YAML decoders fill it; nest it in a
+// service's configuration under env:"OAUTH" to read OAUTH_TOKEN_URL,
+// OAUTH_CLIENT_SECRET and so on. Client and Now are set in code.
 type ClientConfig struct {
 	// TokenURL is the token endpoint. It must use https, unless its host is
 	// a loopback address or AllowHTTP is set.
-	TokenURL string
-	// ClientID and ClientSecret authenticate the client with HTTP Basic.
-	ClientID, ClientSecret string
+	TokenURL string `yaml:"token_url" json:"token_url" env:"TOKEN_URL" required:"true" usage:"OAuth 2.0 token endpoint URL"`
+	// ClientID authenticates the client with HTTP Basic.
+	ClientID string `yaml:"client_id" json:"client_id" env:"CLIENT_ID" required:"true" usage:"OAuth 2.0 client ID"`
+	// ClientSecret authenticates the client with HTTP Basic.
+	ClientSecret string `yaml:"client_secret" json:"client_secret" env:"CLIENT_SECRET" required:"true" secret:"true" usage:"OAuth 2.0 client secret"`
 	// Scopes requests a subset of the client's scopes. Empty requests all.
-	Scopes []string
+	Scopes []string `yaml:"scopes" json:"scopes" env:"SCOPES" usage:"scopes to request; empty for all"`
 	// AllowHTTP permits a plain http TokenURL, such as inside a service mesh
 	// that encrypts traffic.
-	AllowHTTP bool
+	AllowHTTP bool `yaml:"allow_http" json:"allow_http" env:"ALLOW_HTTP" usage:"permit a plain http token URL"`
 	// Client performs token requests. Nil selects a client with a ten-second
-	// timeout.
-	Client *http.Client
-	// Now supplies the current time. Nil uses time.Now.
-	Now func() time.Time
+	// timeout. It is not configurable.
+	Client *http.Client `yaml:"-" json:"-"`
+	// Now supplies the current time. Nil uses time.Now. It is not
+	// configurable.
+	Now func() time.Time `yaml:"-" json:"-"`
+}
+
+// Validate reports each invalid setting named by its key, such as
+// token_url, so that conf reports it as a field of its own. ClientCredentials
+// applies the same checks.
+func (cfg ClientConfig) Validate() error {
+	var errs []error
+	if endpoint, err := url.Parse(cfg.TokenURL); err != nil || !endpoint.IsAbs() || endpoint.Hostname() == "" {
+		errs = append(errs, fieldError{"token_url", errors.New("an absolute URL with a host is required")})
+	} else if !secureURL(endpoint, cfg.AllowHTTP) {
+		errs = append(errs, fieldError{"token_url", errors.New("must use HTTPS or explicitly permitted HTTP")})
+	}
+	if cfg.ClientID == "" {
+		errs = append(errs, fieldError{"client_id", errRequired})
+	}
+	if cfg.ClientSecret == "" {
+		errs = append(errs, fieldError{"client_secret", errRequired})
+	}
+	for _, scope := range cfg.Scopes {
+		if scope == "" || strings.ContainsFunc(scope, unicode.IsSpace) {
+			errs = append(errs, fieldError{"scopes", errors.New("each scope must be non-empty and contain no whitespace")})
+			break
+		}
+	}
+	return errors.Join(errs...)
 }
 
 const (
@@ -50,26 +81,11 @@ const (
 // at least once a day however long the server says they last.
 // Concurrent callers share one request and can cancel their waits independently.
 func ClientCredentials(cfg ClientConfig) (TokenSource, error) {
-	endpoint, err := url.Parse(cfg.TokenURL)
-	if err != nil || !endpoint.IsAbs() || endpoint.Hostname() == "" {
-		return nil, errors.New("seal: an absolute token URL with a host is required")
+	if err := cfg.Validate(); err != nil {
+		return nil, fmt.Errorf("seal: invalid client configuration: %w", err)
 	}
-	if endpoint.Scheme != "https" {
-		host := endpoint.Hostname()
-		ip, _ := netip.ParseAddr(host)
-		if endpoint.Scheme != "http" || !(cfg.AllowHTTP || strings.EqualFold(host, "localhost") || ip.IsLoopback()) {
-			return nil, errors.New("seal: the token URL must use HTTPS or explicitly permitted HTTP")
-		}
-	}
-	if cfg.ClientID == "" || cfg.ClientSecret == "" {
-		return nil, errors.New("seal: client ID and client secret are required")
-	}
+	endpoint, _ := url.Parse(cfg.TokenURL)
 	form := url.Values{"grant_type": {"client_credentials"}}
-	for _, scope := range cfg.Scopes {
-		if scope == "" || strings.ContainsFunc(scope, unicode.IsSpace) {
-			return nil, errors.New("seal: scopes must be non-empty and contain no whitespace")
-		}
-	}
 	if len(cfg.Scopes) != 0 {
 		form.Set("scope", strings.Join(cfg.Scopes, " "))
 	}
@@ -89,6 +105,17 @@ func ClientCredentials(cfg ClientConfig) (TokenSource, error) {
 		},
 		now: cfg.Now,
 	}, nil
+}
+
+// secureURL reports whether u uses https, or http with a loopback host or
+// allowHTTP set.
+func secureURL(u *url.URL, allowHTTP bool) bool {
+	if strings.EqualFold(u.Scheme, "https") {
+		return true
+	}
+	host := u.Hostname()
+	ip, _ := netip.ParseAddr(host)
+	return strings.EqualFold(u.Scheme, "http") && (allowHTTP || strings.EqualFold(host, "localhost") || ip.IsLoopback())
 }
 
 type credentialSource struct {

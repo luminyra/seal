@@ -33,6 +33,11 @@ JWKS caches each trusted issuer's keys for the smaller of the configured TTL
 (default one hour) and HTTP max-age. An unknown key ID prompts a refresh after
 MinRefresh (default one minute). `StaticKeys` accepts locally managed public keys.
 
+`VerifierConfig`, `JWKSConfig` and `ClientConfig` carry tags for
+[conf](https://github.com/luminyra/conf) and YAML, with `ClientSecret` marked
+secret, and check their settings with `Validate`, so a service can load them
+from its configuration. Set `Keys`, `Client` and `Now` in code.
+
 ## Sign tokens
 
 <p align="center">

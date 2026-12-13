@@ -65,19 +65,51 @@ func (keys staticKeys) Key(_ context.Context, kid, _ string) (any, error) {
 }
 
 // VerifierConfig defines the expected identity provider and token policy.
+// Its tags let github.com/luminyra/conf and YAML decoders fill it; nest it in
+// a service's configuration under env:"AUTH" to read AUTH_ISSUER,
+// AUTH_AUDIENCE and so on. Keys and Now are set in code.
 type VerifierConfig struct {
 	// Issuer must match the iss claim exactly.
-	Issuer string
+	Issuer string `yaml:"issuer" json:"issuer" env:"ISSUER" required:"true" usage:"expected iss claim"`
 	// Audience lists accepted recipients. At least one must match.
-	Audience []string
+	Audience []string `yaml:"audience" json:"audience" env:"AUDIENCE" required:"true" usage:"accepted aud values; one must match"`
 	// Algorithms defaults to RS256, ES256, and EdDSA. HS256 requires opt-in.
-	Algorithms []string
-	// Keys is the trusted source of verification keys.
-	Keys KeySource
+	Algorithms []string `yaml:"algorithms" json:"algorithms" env:"ALGORITHMS" usage:"accepted signing algorithms; empty for RS256, ES256 and EdDSA"`
+	// Keys is the trusted source of verification keys. It is not
+	// configurable.
+	Keys KeySource `yaml:"-" json:"-"`
 	// Leeway allows clock skew for exp, nbf, and iat. Zero selects 30 seconds.
-	Leeway time.Duration
-	// Now supplies the verification time. Nil uses time.Now.
-	Now func() time.Time
+	Leeway time.Duration `yaml:"leeway" json:"leeway" env:"LEEWAY" default:"30s" usage:"allowed clock skew"`
+	// Now supplies the verification time. Nil uses time.Now. It is not
+	// configurable.
+	Now func() time.Time `yaml:"-" json:"-"`
+}
+
+// Validate reports each invalid setting named by its key, such as issuer,
+// so that conf reports it as a field of its own. It does not check Keys,
+// which is set in code; NewVerifier applies the same checks and also
+// requires Keys.
+func (cfg VerifierConfig) Validate() error {
+	var errs []error
+	if cfg.Issuer == "" {
+		errs = append(errs, fieldError{"issuer", errRequired})
+	}
+	if len(cfg.Audience) == 0 {
+		errs = append(errs, fieldError{"audience", errRequired})
+	} else if slices.Contains(cfg.Audience, "") {
+		errs = append(errs, fieldError{"audience", errors.New("must not contain an empty value")})
+	}
+	for _, alg := range cfg.Algorithms {
+		switch alg {
+		case "RS256", "ES256", "EdDSA", "HS256":
+		default:
+			errs = append(errs, fieldError{"algorithms", fmt.Errorf("unsupported signing algorithm %q", alg)})
+		}
+	}
+	if cfg.Leeway < 0 {
+		errs = append(errs, fieldError{"leeway", errNegative})
+	}
+	return errors.Join(errs...)
 }
 
 // Verifier validates compact signed JWTs. It is safe for concurrent use when
@@ -86,11 +118,16 @@ type Verifier struct{ cfg VerifierConfig }
 
 // NewVerifier validates cfg and constructs a verifier.
 func NewVerifier(cfg VerifierConfig) (*Verifier, error) {
-	if cfg.Issuer == "" || len(cfg.Audience) == 0 || slices.Contains(cfg.Audience, "") || cfg.Keys == nil {
-		return nil, errors.New("seal: issuer, audience and keys are required")
+	if err := cfg.Validate(); err != nil {
+		return nil, fmt.Errorf("seal: invalid verifier configuration: %w", err)
 	}
-	if cfg.Leeway < 0 {
-		return nil, errors.New("seal: negative clock skew")
+	if cfg.Keys == nil {
+		return nil, errors.New("seal: verification keys are required")
+	}
+	if keys, ok := cfg.Keys.(interface{ check() error }); ok {
+		if err := keys.check(); err != nil {
+			return nil, err
+		}
 	}
 	if cfg.Leeway == 0 {
 		cfg.Leeway = 30 * time.Second
@@ -100,13 +137,6 @@ func NewVerifier(cfg VerifierConfig) (*Verifier, error) {
 	}
 	if len(cfg.Algorithms) == 0 {
 		cfg.Algorithms = []string{"RS256", "ES256", "EdDSA"}
-	}
-	for _, alg := range cfg.Algorithms {
-		switch alg {
-		case "RS256", "ES256", "EdDSA", "HS256":
-		default:
-			return nil, errors.New("seal: unsupported signing algorithm")
-		}
 	}
 	cfg.Audience = slices.Clone(cfg.Audience)
 	cfg.Algorithms = slices.Clone(cfg.Algorithms)
