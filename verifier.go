@@ -131,6 +131,10 @@ type VerifierConfig struct {
 	// Now supplies the verification time. Nil uses time.Now. It is not
 	// configurable.
 	Now func() time.Time `yaml:"-" json:"-"`
+	// AllowEmptySubject accepts tokens without a sub claim, or with an
+	// empty one. By default they are rejected, so Claims.Subject always
+	// identifies the caller.
+	AllowEmptySubject bool `yaml:"allow_empty_subject" json:"allow_empty_subject" env:"ALLOW_EMPTY_SUBJECT" usage:"accept tokens without a subject"`
 }
 
 // Validate reports each invalid setting named by its key, such as issuer,
@@ -200,8 +204,8 @@ func NewVerifier(cfg VerifierConfig) (*Verifier, error) {
 	return &Verifier{cfg: cfg}, nil
 }
 
-// Verify verifies the compact JWS signature, issuer, audience, expiration,
-// and optional not-before and issued-at claims.
+// Verify verifies the compact JWS signature, issuer, audience, subject,
+// expiration, and optional not-before and issued-at claims.
 //
 // An invalid token returns ErrUnauthenticated itself. When the key source
 // fails instead, for example because the JWKS endpoint is unavailable, the
@@ -360,11 +364,14 @@ func FromContext(ctx context.Context) (*Claims, bool) {
 	return id.claims, id.claims != nil
 }
 
-// RequireScopes checks that the authenticated identity has every requested scope.
+// RequireScopes checks that the authenticated identity has every requested
+// scope. Without verified claims in ctx it returns an error matching
+// ErrUnauthenticated; with claims that lack a scope, one matching
+// ErrForbidden.
 func RequireScopes(ctx context.Context, scopes ...string) error {
 	c, ok := FromContext(ctx)
 	if !ok {
-		return fmt.Errorf("%w: missing claims", ErrForbidden)
+		return fmt.Errorf("%w: missing claims", ErrUnauthenticated)
 	}
 	if len(coll.Difference(scopes, c.Scopes)) != 0 {
 		return fmt.Errorf("%w: insufficient scope", ErrForbidden)

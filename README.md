@@ -25,9 +25,13 @@ mux.Handle("/orders", v.HTTP(orders))
 
 Pass `v.Authenticate` to `mw.Authenticate` on the gRPC endpoint. An
 authenticated handler can retrieve the verified identity with `seal.FromContext`
-and require all its permissions with `seal.RequireScopes(ctx, "orders:write")`.
+and require all its permissions with `seal.RequireScopes(ctx, "orders:write")`,
+which reports `seal.ErrUnauthenticated` when ctx has no verified claims and
+`seal.ErrForbidden` when they lack a scope. The `scp` and `scope` claims may
+each be a space-separated string or an array of strings.
 Clients receive generic authentication errors. HTTP responds with status 401
 and a Bearer challenge. Authorization failures match `seal.ErrForbidden`.
+Tokens must have a non-empty `sub` claim unless `AllowEmptySubject` is set.
 When the key source fails, for example because the JWKS endpoint is down,
 `Verify` logs a warning, for the first failure and every tenth after it, and
 an info record when the source recovers, and returns an error matching

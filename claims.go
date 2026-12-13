@@ -14,7 +14,8 @@ import (
 
 // Claims contains the verified identity, validity interval, and authorization data.
 type Claims struct {
-	// Subject is the sub claim.
+	// Subject is the sub claim. It is never empty unless
+	// VerifierConfig.AllowEmptySubject is set.
 	Subject string
 	// Tenant is the tid claim: the tenant the subject acts in. Empty when
 	// the token has none.
@@ -31,7 +32,8 @@ type Claims struct {
 	IssuedAt time.Time
 	// ID is the jti claim.
 	ID string
-	// Scopes combines scope (space-separated) and scp (array).
+	// Scopes combines scp and scope, each a space-separated string or an
+	// array of strings.
 	Scopes []string
 	// Raw retains every original claim.
 	Raw map[string]json.RawMessage
@@ -42,18 +44,26 @@ func (v *Verifier) claims(payload []byte) (*Claims, error) {
 	if err := jsonv2.Unmarshal(payload, &c.Raw); err != nil || c.Raw == nil {
 		return nil, errors.New("invalid claims object")
 	}
-	var scope string
 	for name, field := range map[string]any{
-		"iss": &c.Issuer, "sub": &c.Subject, "tid": &c.Tenant, "jti": &c.ID, "scope": &scope, "scp": &c.Scopes,
+		"iss": &c.Issuer, "sub": &c.Subject, "tid": &c.Tenant, "jti": &c.ID,
 	} {
 		if raw, ok := c.Raw[name]; ok && (string(raw) == "null" || jsonv2.Unmarshal(raw, field) != nil) {
-			return nil, errors.New("invalid identity or scope claim")
+			return nil, errors.New("invalid identity claim")
 		}
+	}
+	for _, name := range []string{"scp", "scope"} {
+		scopes, err := scopeList(c.Raw[name])
+		if err != nil {
+			return nil, err
+		}
+		c.Scopes = append(c.Scopes, scopes...)
 	}
 	if c.Issuer != v.cfg.Issuer {
 		return nil, errors.New("unexpected issuer")
 	}
-	c.Scopes = append(c.Scopes, strings.Fields(scope)...)
+	if c.Subject == "" && !v.cfg.AllowEmptySubject {
+		return nil, errors.New("missing subject")
+	}
 	raw := c.Raw["aud"]
 	if len(raw) > 0 && raw[0] == '"' {
 		var single string
@@ -89,6 +99,27 @@ func (v *Verifier) claims(payload []byte) (*Claims, error) {
 		return nil, errors.New("token not yet valid")
 	}
 	return &c, nil
+}
+
+// scopeList reads a scope claim written either as one space-separated
+// string, as OAuth 2.0 does, or as an array of strings. A missing claim has
+// no scopes; any other JSON value is invalid.
+func scopeList(raw json.RawMessage) ([]string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	if len(raw) > 0 && raw[0] == '"' {
+		var list string
+		if err := jsonv2.Unmarshal(raw, &list); err != nil {
+			return nil, errors.New("invalid scope claim")
+		}
+		return strings.Fields(list), nil
+	}
+	var scopes []string
+	if string(raw) == "null" || jsonv2.Unmarshal(raw, &scopes) != nil {
+		return nil, errors.New("invalid scope claim")
+	}
+	return scopes, nil
 }
 
 func numericDate(raw json.RawMessage) (fp.Option[time.Time], error) {

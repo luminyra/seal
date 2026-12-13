@@ -74,13 +74,17 @@ func (t *Transport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // LogAttrs returns the user.id and tenant.id attributes of the verified
-// claims in ctx, or nil. Pass it to obs.NewHandler.
+// claims in ctx, each only when it is not empty, or nil. Pass it to
+// obs.NewHandler.
 func LogAttrs(ctx context.Context) []slog.Attr {
 	claims, ok := FromContext(ctx)
 	if !ok {
 		return nil
 	}
-	attrs := []slog.Attr{slog.String("user.id", claims.Subject)}
+	var attrs []slog.Attr
+	if claims.Subject != "" {
+		attrs = append(attrs, slog.String("user.id", claims.Subject))
+	}
 	if claims.Tenant != "" {
 		attrs = append(attrs, slog.String("tenant.id", claims.Tenant))
 	}

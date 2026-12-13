@@ -217,7 +217,7 @@ func TestVerifyClaimsAndClockSkew(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		v := verifier(t, testConfig())
 		now := time.Now().Unix()
-		base := map[string]any{"iss": "orders-issuer", "aud": []string{"shop", "orders"}, "exp": now + 1, "nbf": now + 30, "iat": float64(now) + 0.25}
+		base := map[string]any{"sub": "customer-7", "iss": "orders-issuer", "aud": []string{"shop", "orders"}, "exp": now + 1, "nbf": now + 30, "iat": float64(now) + 0.25}
 		payload, _ := json.Marshal(base)
 		raw := token([]byte(secret), header, string(payload))
 		claims, err := v.Verify(t.Context(), raw)
@@ -237,12 +237,14 @@ func TestVerifyClaimsAndClockSkew(t *testing.T) {
 
 func TestVerifyRejectsInvalidClaims(t *testing.T) {
 	v := verifier(t, testConfig())
-	base := map[string]any{"iss": "orders-issuer", "aud": "orders", "exp": 4102444800}
+	base := map[string]any{"sub": "customer-7", "iss": "orders-issuer", "aud": "orders", "exp": 4102444800}
 	for _, tc := range []struct {
 		name  string
 		value any
 	}{
-		{"iss", "foreign"}, {"iss", 42}, {"aud", "foreign"}, {"aud", 42}, {"aud", nil}, {"exp", nil}, {"exp", "future"}, {"exp", 1e35}, {"nbf", 4102444800}, {"iat", 4102444800}, {"scp", "orders:read"},
+		{"sub", ""}, {"sub", nil}, {"sub", 7},
+		{"iss", "foreign"}, {"iss", 42}, {"aud", "foreign"}, {"aud", 42}, {"aud", nil}, {"exp", nil}, {"exp", "future"}, {"exp", 1e35}, {"nbf", 4102444800}, {"iat", 4102444800},
+		{"scp", 42}, {"scp", nil}, {"scp", []any{"orders:read", 1}}, {"scp", map[string]any{}}, {"scope", 42}, {"scope", nil}, {"scope", []any{true}}, {"scope", map[string]any{"a": "b"}},
 	} {
 		claims := maps.Clone(base)
 		claims[tc.name] = tc.value
@@ -251,9 +253,56 @@ func TestVerifyRejectsInvalidClaims(t *testing.T) {
 			t.Errorf("%s %v: %v", tc.name, tc.value, err)
 		}
 	}
-	for _, p := range []string{`null`, `[]`, `{"iss":"orders-issuer","aud":"orders"}`, `{"iss":"orders-issuer","exp":4102444800}`} {
+	for _, p := range []string{`null`, `[]`, `{"sub":"customer-7","iss":"orders-issuer","aud":"orders"}`, `{"sub":"customer-7","iss":"orders-issuer","exp":4102444800}`, `{"iss":"orders-issuer","aud":"orders","exp":4102444800}`} {
 		if _, err := v.Verify(t.Context(), token([]byte(secret), header, p)); err != ErrUnauthenticated {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestVerifyScopeStringsAndArrays(t *testing.T) {
+	v := verifier(t, testConfig())
+	for _, tc := range []struct {
+		scp, scope any
+		want       []string
+	}{
+		{"read write", nil, []string{"read", "write"}},
+		{"  read   write\t", nil, []string{"read", "write"}},
+		{"", "", nil},
+		{"   ", nil, nil},
+		{[]string{"read"}, "write  admin ", []string{"read", "write", "admin"}},
+		{nil, []string{"write", "admin"}, []string{"write", "admin"}},
+		{[]string{}, nil, nil},
+	} {
+		claims := map[string]any{"sub": "customer-7", "iss": "orders-issuer", "aud": "orders", "exp": 4102444800}
+		if tc.scp != nil {
+			claims["scp"] = tc.scp
+		}
+		if tc.scope != nil {
+			claims["scope"] = tc.scope
+		}
+		raw, _ := json.Marshal(claims)
+		c, err := v.Verify(t.Context(), token([]byte(secret), header, string(raw)))
+		if err != nil || !slices.Equal(c.Scopes, tc.want) {
+			t.Errorf("scp %v scope %v: %v, %v", tc.scp, tc.scope, c, err)
+		}
+	}
+}
+
+func TestVerifyEmptySubjectRequiresOptIn(t *testing.T) {
+	for _, p := range []string{`{"iss":"orders-issuer","aud":"orders","exp":4102444800}`, `{"sub":"","iss":"orders-issuer","aud":"orders","exp":4102444800}`} {
+		raw := token([]byte(secret), header, p)
+		if _, err := verifier(t, testConfig()).Verify(t.Context(), raw); err != ErrUnauthenticated {
+			t.Fatalf("%s: %v", p, err)
+		}
+		c := testConfig()
+		c.AllowEmptySubject = true
+		claims, err := verifier(t, c).Verify(t.Context(), raw)
+		if err != nil || claims.Subject != "" {
+			t.Fatalf("%s: %v %v", p, claims, err)
+		}
+		if attrs := LogAttrs(WithClaims(t.Context(), claims)); attrs != nil {
+			t.Fatal(attrs)
 		}
 	}
 }
@@ -340,11 +389,17 @@ func TestAuthenticateScopesAndHTTP(t *testing.T) {
 	if err := RequireScopes(ctx, "orders:read", "reports:read"); err != nil {
 		t.Fatal(err)
 	}
-	for _, scopeCtx := range []context.Context{ctx, t.Context(), WithClaims(ctx, nil)} {
-		err := RequireScopes(scopeCtx, "inventory:admin")
+	err = RequireScopes(ctx, "inventory:admin")
+	code, _ := errs.Code.From(err)
+	if !errors.Is(err, ErrForbidden) || errors.Is(err, ErrUnauthenticated) || code != "SEAL_FORBIDDEN" {
+		t.Fatalf("forbidden: %v, %s", err, code)
+	}
+	// Without claims the caller is not authenticated: 401, not 403.
+	for _, anonymous := range []context.Context{t.Context(), WithClaims(ctx, nil)} {
+		err := RequireScopes(anonymous)
 		code, _ := errs.Code.From(err)
-		if !errors.Is(err, ErrForbidden) || code != "SEAL_FORBIDDEN" {
-			t.Fatalf("forbidden: %v, %s", err, code)
+		if !errors.Is(err, ErrUnauthenticated) || errors.Is(err, ErrForbidden) || code != "SEAL_UNAUTHENTICATED" {
+			t.Fatalf("unauthenticated: %v, %s", err, code)
 		}
 	}
 	h := v.HTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
