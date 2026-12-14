@@ -1,4 +1,4 @@
-<img align="right" src="https://images.luminyra.dev/luminyra/github/seal/logo.webp?v=1" alt="A brass seal stamp and a coral wax mark, each with a checkmark." width="96" height="96">
+<img align="right" src="https://images.luminyra.dev/luminyra/github/seal/logo-v4.webp" alt="A wax seal with a checkmark." width="96" height="96">
 
 # seal
 
@@ -6,7 +6,7 @@ Issue and verify compact signed JWTs in Go 1.27 services, and authenticate
 API keys, signed requests, opaque tokens and client certificates the same way.
 
 <p align="center">
-  <img src="https://images.luminyra.dev/luminyra/github/seal/cover.webp?v=1" alt="A teal-handled brass stamp beside a wax-sealed card on a walnut stand." width="640">
+  <img src="https://images.luminyra.dev/luminyra/github/seal/cover-v4.webp" alt="A checkmark in a wax seal marks a signed letter." width="640">
 </p>
 
 A verifier checks the signature, issuer, audience, expiration and any issued-at or not-before dates.
@@ -61,7 +61,7 @@ from its configuration. Set key sources, stores, `Client` and `Now` in code.
 ## Sign tokens
 
 <p align="center">
-  <a href="https://images.luminyra.dev/luminyra/github/seal/demo.webp?v=2"><img src="https://images.luminyra.dev/luminyra/github/seal/demo.webp?v=2" alt="The signer issues a signed JWT and the verifier checks its signature." width="760"></a>
+  <a href="https://images.luminyra.dev/luminyra/github/seal/demo-v4.webp"><img src="https://images.luminyra.dev/luminyra/github/seal/demo-v4.webp" alt="A valid JWT passes signature verification. Editing its payload without signing it again breaks verification." width="760"></a>
 </p>
 
 Generate a key with `GenerateKey` or supply a `SigningKey` backed by a
