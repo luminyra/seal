@@ -321,3 +321,22 @@ func ExampleMTLS() {
 	fmt.Println(w.Code)
 	// Output: 401
 }
+
+func ExampleGenerateOpaqueToken() {
+	token, hash := seal.GenerateOpaqueToken()
+	// Store hash with the session and send token to the client. When the
+	// client presents it, look the session up by its hash.
+	fmt.Println(len(token), seal.HashOpaqueToken(token) == hash)
+	// Output: 43 true
+}
+
+func ExampleTimingFloor() {
+	signUp := func(ctx context.Context, email string) error {
+		wait := seal.TimingFloor(10 * time.Millisecond)
+		// Whether the address was taken or not, answer after the same time.
+		_ = email
+		return wait(ctx)
+	}
+	fmt.Println(signUp(context.Background(), "ada@example.com"))
+	// Output: <nil>
+}

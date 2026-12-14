@@ -172,7 +172,8 @@ during that interval if a verifier still caches the previous key set.
 ## Other credentials
 
 Besides JWTs, seal authenticates API keys, HMAC-signed requests, opaque
-tokens and mutual TLS client certificates. Each authenticator puts the same
+tokens and mutual TLS client certificates. It also issues opaque tokens
+for your own sessions and links, and hides how long sensitive work took. Each authenticator puts the same
 `*seal.Claims` in the context, so `FromContext`, `RequireScopes` and
 `LogAttrs` work unchanged, and each implements `RequestAuthenticator`:
 
@@ -225,6 +226,52 @@ concurrent misses share one lookup. `StaticAPIKeys` is an in-memory store.
 Claims carry the record's subject, tenant, scopes and expiry, with `ID` set to
 the key ID. `Authenticate` accepts a Bearer key for `mw.Authenticate`.
 `Forward` does not pass API keys on.
+
+### Opaque tokens of your own
+
+Refresh tokens, links in emails (sign-in, password reset, address
+confirmation) and invitation codes are random secrets that your own service
+issues and later looks up. `GenerateOpaqueToken` returns 256 random bits as 43
+URL-safe characters, and their SHA-256 hash; store only the hash, and find the
+token again by `HashOpaqueToken` of what is presented:
+
+```go
+token, hash := seal.GenerateOpaqueToken()
+err := sessions.Create(ctx, userID, hash, time.Now().Add(30*24*time.Hour))
+// send token to the client, or put it in the link
+
+session, err := sessions.ByHash(ctx, seal.HashOpaqueToken(presented))
+```
+
+A token of 256 random bits needs neither a salt nor a slow hash, and since the
+lookup is by hash in your database, there is no secret comparison in Go to
+time. Use an API key instead when people handle the credential and it lives
+long: its prefix lets secret scanners find a leaked one, its checksum catches
+a mistyped one before the store is asked, and its public ID names it in logs
+and dashboards. An opaque token is handled by software, is short-lived or
+single-use, and carries none of that. For opaque tokens that another server
+issued, use `NewIntrospector`, below.
+
+### Hide how long work took
+
+Code that answers faster when an account does not exist, because it skips the
+password hash or the email, tells an attacker which addresses are signed up.
+`TimingFloor(d)` starts counting at once and returns a wait for the rest of
+`d`, so every answer takes at least that long:
+
+```go
+wait := seal.TimingFloor(500 * time.Millisecond)
+err := resetPassword(ctx, email) // does nothing for an unknown address
+if waitErr := wait(ctx); waitErr != nil {
+    return waitErr
+}
+return err
+```
+
+The wait returns at once once `d` has passed, and the cause of the context if
+it ends first. Pick `d` above the usual duration of the slowest path; work
+that takes longer than `d` still shows, so keep slow side effects such as
+sending email off the request path where you can.
 
 ### Signed requests
 

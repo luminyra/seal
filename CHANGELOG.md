@@ -4,6 +4,8 @@
 
 ### Added
 
+- Opaque tokens of your own: `GenerateOpaqueToken` returns 256 random bits as 43 URL-safe base64 characters with their SHA-256 hash, and `HashOpaqueToken` hashes a presented token for lookup, for refresh tokens and emailed links. They share `HashAPIKey`'s hashing.
+- `TimingFloor(d)` returns a wait that makes work take at least `d`, so that response times do not reveal whether an account exists.
 - `RequestAuthenticator`, implemented by every authenticator in seal, and `Authenticated(a, challenge, next)`, which answers 401, 403 or 503 by the error. `Verifier` gained `AuthenticateRequest`, and `Verifier.HTTP` is now built on `Authenticated`, with unchanged responses.
 - API keys: `GenerateAPIKey` makes prefixed base62 keys with a CRC-32 checksum, `HashAPIKey` hashes them with SHA-256 for storage, and `APIKeyVerifier` checks them against an `APIKeyStore` (or `StaticAPIKeys`) with a constant-time hash comparison, expiry, a bounded per-ID cache and header, query or Bearer extraction.
 - HMAC request signing: `HMACSigner` signs a request, or every request as an `http.RoundTripper`, over the method, path, query, chosen headers, body digest, timestamp, key ID and optional nonce; `HMACVerifier` checks it within a clock skew window against an `HMACKeyStore` (or `StaticHMACKeys`), with optional replay protection through a `NonceCache` (`NewNonceCache` is in memory).

@@ -107,13 +107,17 @@ func GenerateAPIKey(prefix string) (string, APIKey, error) {
 
 // HashAPIKey returns the SHA-256 hash of key, as APIKey.Hash stores it.
 // A key of 190 random bits needs no salt or slow hash.
-func HashAPIKey(key string) [sha256.Size]byte {
-	// Copying a key of usual length to the stack avoids allocating.
+func HashAPIKey(key string) [sha256.Size]byte { return hashSecret(key) }
+
+// hashSecret returns the SHA-256 hash of a random secret, an API key or an
+// opaque token.
+func hashSecret(s string) [sha256.Size]byte {
+	// Copying a secret of usual length to the stack avoids allocating.
 	var buf [128]byte
-	if len(key) <= len(buf) {
-		return sha256.Sum256(append(buf[:0], key...))
+	if len(s) <= len(buf) {
+		return sha256.Sum256(append(buf[:0], s...))
 	}
-	return sha256.Sum256([]byte(key))
+	return sha256.Sum256([]byte(s))
 }
 
 func checkAPIKeyPrefix(prefix string) error {
