@@ -61,7 +61,7 @@ from its configuration. Set key sources, stores, `Client` and `Now` in code.
 ## Sign tokens
 
 <p align="center">
-  <a href="https://images.luminyra.dev/luminyra/github/seal/demo.webp?v=1"><img src="https://images.luminyra.dev/luminyra/github/seal/demo.webp?v=1" alt="The signer issues a signed JWT and the verifier checks its signature." width="760"></a>
+  <a href="https://images.luminyra.dev/luminyra/github/seal/demo.webp?v=2"><img src="https://images.luminyra.dev/luminyra/github/seal/demo.webp?v=2" alt="The signer issues a signed JWT and the verifier checks its signature." width="760"></a>
 </p>
 
 Generate a key with `GenerateKey` or supply a `SigningKey` backed by a
