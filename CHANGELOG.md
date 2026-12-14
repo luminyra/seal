@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+Released as `v0.3.0`.
+
 ### Added
 
 - Opaque tokens of your own: `GenerateOpaqueToken` returns 256 random bits as 43 URL-safe base64 characters with their SHA-256 hash, and `HashOpaqueToken` hashes a presented token for lookup, for refresh tokens and emailed links. They share `HashAPIKey`'s hashing.
