@@ -44,6 +44,14 @@ func TestConfigValidate(t *testing.T) {
 		{ClientConfig{TokenURL: "http://id.example/token", ClientID: "c", ClientSecret: "s", AllowHTTP: true}, nil},
 		{ClientConfig{}, []string{"token_url", "client_id", "client_secret"}},
 		{ClientConfig{TokenURL: "http://id.example/token", ClientID: "c", ClientSecret: "s", Scopes: []string{"a b", ""}}, []string{"token_url", "scopes"}},
+		{APIKeyConfig{Prefix: "ordk"}, nil},
+		{APIKeyConfig{Prefix: "Ordk", Header: "x key", CacheSize: -1}, []string{"prefix", "header", "cache_size"}},
+		{HMACConfig{}, nil},
+		{HMACConfig{Headers: []string{"bad header"}, Skew: -1, MaxBody: -1, CacheSize: -1}, []string{"headers", "skew", "max_body", "cache_size"}},
+		{IntrospectionConfig{URL: "https://id.example/introspect"}, nil},
+		{IntrospectionConfig{URL: "x", ClientSecret: "s", Audience: []string{""}, CacheSize: -1, Timeout: -1}, []string{"url", "client_id", "audience", "cache_size", "timeout"}},
+		{MTLSConfig{Allow: []string{"cn:a"}}, nil},
+		{MTLSConfig{}, []string{"allow"}},
 	} {
 		err := tc.cfg.Validate()
 		if got := fieldsOf(err); !reflect.DeepEqual(got, tc.want) {
@@ -63,13 +71,21 @@ func TestConfigValidate(t *testing.T) {
 // The tags follow conf: configurable fields have yaml, json and env keys,
 // the secret is marked, and fields set in code are excluded.
 func TestConfigTags(t *testing.T) {
-	for _, typ := range []reflect.Type{reflect.TypeFor[VerifierConfig](), reflect.TypeFor[JWKSConfig](), reflect.TypeFor[ClientConfig]()} {
+	for _, typ := range []reflect.Type{
+		reflect.TypeFor[VerifierConfig](), reflect.TypeFor[JWKSConfig](), reflect.TypeFor[ClientConfig](),
+		reflect.TypeFor[APIKeyConfig](), reflect.TypeFor[HMACConfig](), reflect.TypeFor[IntrospectionConfig](), reflect.TypeFor[MTLSConfig](),
+	} {
 		for f := range typ.Fields() {
 			yaml, json, env := f.Tag.Get("yaml"), f.Tag.Get("json"), f.Tag.Get("env")
 			switch f.Type.Kind() {
 			case reflect.Func, reflect.Interface, reflect.Pointer:
 				if yaml != "-" || json != "-" || env != "" {
 					t.Errorf("%s.%s is configurable", typ.Name(), f.Name)
+				}
+			case reflect.Map:
+				// conf cannot read a map of lists from the environment.
+				if yaml == "" || yaml != json || env != "-" {
+					t.Errorf("%s.%s: yaml %q json %q env %q", typ.Name(), f.Name, yaml, json, env)
 				}
 			default:
 				if yaml == "" || yaml != json || env != strings.ToUpper(yaml) {

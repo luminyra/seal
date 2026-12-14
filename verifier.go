@@ -37,11 +37,12 @@ var ErrUnauthenticated error = statusError{errs.Sentinel("seal: unauthenticated"
 // than Unauthenticated. Its HTTPStatus method returns 403.
 var ErrForbidden error = forbidden{statusError{errs.Sentinel("seal: forbidden", errs.Code.Attr("SEAL_FORBIDDEN")), http.StatusForbidden}}
 
-// ErrKeysUnavailable indicates that a token could not be verified because
-// its key source failed, for example because the JWKS endpoint is down. The
-// token may well be valid, so a client should retry rather than ask for new
-// credentials. Verify wraps it together with the cause, and its HTTPStatus
-// method returns 503.
+// ErrKeysUnavailable indicates that credentials could not be verified
+// because their key source failed, for example because the JWKS endpoint, an
+// API key or HMAC key store, a nonce cache or an introspection endpoint is
+// down. The credentials may well be valid, so a client should retry rather
+// than ask for new ones. Verify and the other authenticators wrap it together
+// with the cause, and its HTTPStatus method returns 503.
 var ErrKeysUnavailable error = statusError{errs.Sentinel("seal: verification keys unavailable", errs.Code.Attr("SEAL_KEYS_UNAVAILABLE")), http.StatusServiceUnavailable}
 
 // statusError gives a sentinel the HTTP status that transports which do not
@@ -310,37 +311,38 @@ func validSignature(key any, alg string, input, sig []byte) bool {
 // Authenticate verifies a Bearer authorization field and returns a context
 // carrying the verified claims. It can be passed directly to mw.Authenticate.
 func (v *Verifier) Authenticate(ctx context.Context, authorization string) (context.Context, error) {
-	scheme, token, ok := strings.Cut(authorization, " ")
-	if !ok || !strings.EqualFold(scheme, "Bearer") {
+	token, ok := bearerToken(authorization)
+	if !ok {
 		return ctx, ErrUnauthenticated
 	}
-	token = strings.TrimLeft(token, " ")
 	claims, err := v.Verify(ctx, token)
 	if err != nil {
 		return ctx, err
 	}
-	return context.WithValue(ctx, claimsKey{}, &identity{claims: claims, token: token}), nil
+	return withIdentity(ctx, claims, token), nil
+}
+
+// AuthenticateRequest authenticates the single Authorization header of r
+// with Authenticate. More than one Authorization header is rejected.
+func (v *Verifier) AuthenticateRequest(r *http.Request) (context.Context, error) {
+	return authenticateBearer(r, v.Authenticate)
 }
 
 // HTTP requires a valid Bearer token and passes its claims to next. It
 // responds 401 with a Bearer challenge when the token is missing or invalid,
 // and 503 when the token cannot be verified because of ErrKeysUnavailable.
 func (v *Verifier) HTTP(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if headers := r.Header.Values("Authorization"); len(headers) == 1 {
-			ctx, err := v.Authenticate(r.Context(), headers[0])
-			if err == nil {
-				next.ServeHTTP(w, r.WithContext(ctx))
-				return
-			}
-			if errors.Is(err, ErrKeysUnavailable) {
-				http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
-				return
-			}
-		}
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
-	})
+	return Authenticated(v, "Bearer", next)
+}
+
+// authenticateBearer passes the single Authorization header of r to
+// authenticate.
+func authenticateBearer(r *http.Request, authenticate func(context.Context, string) (context.Context, error)) (context.Context, error) {
+	headers := r.Header.Values("Authorization")
+	if len(headers) != 1 {
+		return r.Context(), ErrUnauthenticated
+	}
+	return authenticate(r.Context(), headers[0])
 }
 
 type claimsKey struct{}

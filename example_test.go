@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"time"
 
 	"github.com/luminyra/seal"
@@ -211,4 +212,112 @@ func ExampleParseKeyRing() {
 	}
 	fmt.Println(ring.Active() != "")
 	// Output: true
+}
+
+func ExampleGenerateAPIKey() {
+	key, record, err := seal.GenerateAPIKey("ordk")
+	if err != nil {
+		panic(err)
+	}
+	// Show key to its owner once; store only the record.
+	record.Subject, record.Scopes = "partner-7", []string{"orders:read"}
+	fmt.Println(strings.HasPrefix(key, "ordk_"+record.ID+"_"), record.Hash == seal.HashAPIKey(key))
+	// Output: true true
+}
+
+func ExampleAPIKeyVerifier() {
+	key, record, err := seal.GenerateAPIKey("ordk")
+	if err != nil {
+		panic(err)
+	}
+	record.Subject, record.Scopes = "partner-7", []string{"orders:read"}
+	keys, err := seal.NewAPIKeyVerifier(seal.APIKeyConfig{Prefix: "ordk", Store: seal.StaticAPIKeys(record)})
+	if err != nil {
+		panic(err)
+	}
+	handler := keys.HTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		claims, _ := seal.FromContext(r.Context())
+		fmt.Fprintln(w, claims.Subject, seal.RequireScopes(r.Context(), "orders:read") == nil)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/orders", nil)
+	req.Header.Set("X-API-Key", key)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	fmt.Print(w.Body)
+	// Output: partner-7 true
+}
+
+func ExampleHMACSigner() {
+	secret := []byte("a shared request-signing secret of 32+ bytes")
+	verifier, err := seal.NewHMACVerifier(seal.HMACConfig{
+		Keys:   seal.StaticHMACKeys(seal.HMACKey{ID: "partner-1", Secret: secret, Subject: "partner-7"}),
+		Nonces: seal.NewNonceCache(0),
+	})
+	if err != nil {
+		panic(err)
+	}
+	srv := httptest.NewServer(verifier.HTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		claims, _ := seal.FromContext(r.Context())
+		body, _ := io.ReadAll(r.Body)
+		fmt.Fprintln(w, claims.Subject, string(body))
+	})))
+	defer srv.Close()
+
+	client := &http.Client{Transport: &seal.HMACSigner{KeyID: "partner-1", Secret: secret, Nonce: true}}
+	resp, err := client.Post(srv.URL+"/orders", "application/json", strings.NewReader(`{"sku":7}`))
+	if err != nil {
+		panic(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	fmt.Print(string(body))
+	// Output: partner-7 {"sku":7}
+}
+
+func ExampleOIDC() {
+	const issuer = "https://issuer.example"
+	verifier, err := seal.NewVerifier(seal.VerifierConfig{
+		Issuer: issuer, Audience: []string{"orders"},
+		// Keys come from the jwks_uri of the discovery document.
+		Keys: seal.OIDC(issuer, seal.JWKSConfig{}),
+	})
+	fmt.Println(verifier != nil, err)
+	// Output: true <nil>
+}
+
+func ExampleIntrospector() {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		active := r.PostFormValue("token") == "2YotnFZFEjr1zCsicMWpAA"
+		fmt.Fprintf(w, `{"active":%t,"sub":"customer-7","scope":"orders:read"}`, active)
+	}))
+	defer srv.Close()
+	introspector, err := seal.NewIntrospector(seal.IntrospectionConfig{
+		URL: srv.URL + "/introspect", ClientID: "orders", ClientSecret: "secret",
+	})
+	if err != nil {
+		panic(err)
+	}
+	claims, err := introspector.Verify(context.Background(), "2YotnFZFEjr1zCsicMWpAA")
+	fmt.Println(claims.Subject, claims.Scopes, err)
+	_, err = introspector.Verify(context.Background(), "revoked")
+	fmt.Println(err)
+	// Output:
+	// customer-7 [orders:read] <nil>
+	// seal: unauthenticated
+}
+
+func ExampleMTLS() {
+	m, err := seal.NewMTLS(seal.MTLSConfig{
+		Allow:  []string{"spiffe://prod.example/ns/*/sa/orders"},
+		Scopes: map[string][]string{"spiffe://prod.example/ns/*/sa/orders": {"orders:write"}},
+	})
+	if err != nil {
+		panic(err)
+	}
+	// Serve with tls.Config{ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots}.
+	handler := m.HTTP(http.NotFoundHandler())
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	fmt.Println(w.Code)
+	// Output: 401
 }

@@ -2,7 +2,8 @@
 
 # seal
 
-Issue and verify compact signed JWTs in Go 1.27 services.
+Issue and verify compact signed JWTs in Go 1.27 services, and authenticate
+API keys, signed requests, opaque tokens and client certificates the same way.
 
 <p align="center">
   <img src="https://images.luminyra.dev/luminyra/github/seal/cover.webp?v=1" alt="A teal-handled brass stamp beside a wax-sealed card on a walnut stand." width="640">
@@ -51,10 +52,11 @@ and redirects must too. Symmetric (`oct`) keys in a fetched set are ignored.
 `StaticKeys` accepts locally managed public keys; `NewVerifier` rejects a
 value of an unsupported type or size.
 
-`VerifierConfig`, `JWKSConfig` and `ClientConfig` carry tags for
+`VerifierConfig`, `JWKSConfig`, `ClientConfig`, `APIKeyConfig`, `HMACConfig`,
+`IntrospectionConfig` and `MTLSConfig` carry tags for
 [conf](https://github.com/luminyra/conf) and YAML, with `ClientSecret` marked
 secret, and check their settings with `Validate`, so a service can load them
-from its configuration. Set `Keys`, `Client` and `Now` in code.
+from its configuration. Set key sources, stores, `Client` and `Now` in code.
 
 ## Sign tokens
 
@@ -166,6 +168,193 @@ keys over HTTP. Provision HS256 secrets directly over a trusted channel.
 An unknown key ID can trigger an early refresh. `JWKSConfig.MinRefresh` limits
 that refresh to once per minute by default. Requests using a new key can fail
 during that interval if a verifier still caches the previous key set.
+
+## Other credentials
+
+Besides JWTs, seal authenticates API keys, HMAC-signed requests, opaque
+tokens and mutual TLS client certificates. Each authenticator puts the same
+`*seal.Claims` in the context, so `FromContext`, `RequireScopes` and
+`LogAttrs` work unchanged, and each implements `RequestAuthenticator`:
+
+```go
+type RequestAuthenticator interface {
+    AuthenticateRequest(r *http.Request) (context.Context, error)
+}
+```
+
+`Verifier`, `APIKeyVerifier`, `HMACVerifier`, `Introspector` and `MTLS` all
+have it, and an `HTTP(next)` method built on `seal.Authenticated(a,
+challenge, next)`, which answers 401 for `ErrUnauthenticated`, 403 for
+`ErrForbidden` and 503 for `ErrKeysUnavailable`. A gateway can pick an
+authenticator per route and treat them alike. `ErrKeysUnavailable` now also
+covers a failing API key store, HMAC key store, nonce cache or introspection
+endpoint: the credentials could not be checked, so clients should retry.
+
+### API keys
+
+`GenerateAPIKey` makes a key like `ordk_3fQ9xKp2LmZa_<32 characters><6
+characters>`: a prefix you choose, a 12-character public ID, a 32-character
+secret with 190 bits of entropy, and a CRC-32 checksum, all base62, as GitHub
+tokens are built. Show the key once and store only its `APIKey` record,
+which holds the SHA-256 hash, never the key.
+
+```go
+key, record, err := seal.GenerateAPIKey("ordk")
+if err != nil {
+    return err
+}
+record.Subject, record.Scopes = partnerID, []string{"orders:read"}
+err = store.Save(ctx, record) // your database; the key goes to the partner
+
+keys, err := seal.NewAPIKeyVerifier(seal.APIKeyConfig{Prefix: "ordk", Store: store})
+if err != nil {
+    return err
+}
+mux.Handle("/orders", keys.HTTP(orders))
+```
+
+The verifier reads the key from `X-API-Key` (set `Header` to change it),
+from a query parameter when `Query` names one, and from a Bearer
+Authorization header with the key's prefix when `Bearer` is set; exactly one
+must be present. It rejects a key with another prefix or a wrong checksum
+without asking the store, looks the record up by ID through your
+`APIKeyStore`, compares hashes in constant time and checks `ExpiresAt`.
+Records, and unknown IDs, are cached for `CacheTTL` (default one minute, the
+longest a revoked key keeps working) in up to `CacheSize` entries, and
+concurrent misses share one lookup. `StaticAPIKeys` is an in-memory store.
+Claims carry the record's subject, tenant, scopes and expiry, with `ID` set to
+the key ID. `Authenticate` accepts a Bearer key for `mw.Authenticate`.
+`Forward` does not pass API keys on.
+
+### Signed requests
+
+`HMACSigner` signs an outgoing request with a shared secret; use it as an
+`http.Client` transport, or call `Sign`. `HMACVerifier` checks the signature,
+looks up the secret through an `HMACKeyStore` (or `StaticHMACKeys`), cached
+like API keys, and passes the key's claims on.
+
+```go
+client := &http.Client{Transport: &seal.HMACSigner{
+    KeyID: "partner-1", Secret: secret, Nonce: true,
+}}
+
+verifier, err := seal.NewHMACVerifier(seal.HMACConfig{
+    Keys: keys, Nonces: seal.NewNonceCache(0),
+})
+if err != nil {
+    return err
+}
+mux.Handle("/orders", verifier.HTTP(orders))
+```
+
+The signature is the hexadecimal HMAC-SHA256 of these lines, joined by line
+feeds: `SEAL-HMAC-SHA256`, the Unix timestamp, the key ID, the nonce or an
+empty line, the upper-case method, the escaped path, the query as
+`url.Values.Encode` writes it (sorted keys, values in order), the signed
+header names joined by `;`, one `name:value` line per signed header with
+values trimmed and joined by `,` (`host` is the request host), and the
+hexadecimal SHA-256 of the body. It travels as `Authorization:
+SEAL-HMAC-SHA256 Credential=<key ID>, Timestamp=<seconds>, Nonce=<nonce>,
+SignedHeaders=host;content-type, Signature=<hex>`. The `HMACSigner` doc
+comment is the exact reference, and a test pins it.
+
+The signer covers `host` and `content-type` by default; the verifier requires
+`host` unless `Headers` says otherwise. Signatures more than `Skew` (default
+five minutes) from the current time are rejected. With a `NonceCache`, every
+signature needs a nonce, and one seen within the window is a replay;
+`NewNonceCache` keeps them in memory, so implement the interface over a
+shared store when several instances verify. The verifier reads up to
+`MaxBody` (default 10 MiB) of the body to check its digest and hands the
+handler an in-memory copy. Like `Transport`, the signer leaves a request that
+a redirect sent to another origin unsigned.
+
+### OpenID Connect discovery
+
+`seal.OIDC(issuer, cfg)` is a key source that fetches
+`<issuer>/.well-known/openid-configuration`, checks that its `issuer` equals
+the configured one exactly and that `jwks_uri` uses HTTPS, and serves keys
+from a JWKS source for that URI with the same configuration.
+
+```go
+v, err := seal.NewVerifier(seal.VerifierConfig{
+    Issuer: "https://login.example", Audience: []string{"orders"},
+    Keys: seal.OIDC("https://login.example", seal.JWKSConfig{}),
+})
+```
+
+The discovery document is cached and refreshed like a key set: for TTL or its
+max-age, at least MinRefresh, retried every five seconds while it fails, and
+used stale while it is refetched. A changed `jwks_uri` replaces the key
+source. `seal.Discover` returns the document, including the token and
+introspection endpoints, for other uses.
+
+### Opaque tokens
+
+`NewIntrospector` asks an RFC 7662 introspection endpoint about bearer tokens
+that are not JWTs.
+
+```go
+in, err := seal.NewIntrospector(seal.IntrospectionConfig{
+    URL: meta.IntrospectionEndpoint, ClientID: id, ClientSecret: secret,
+    Issuer: "https://login.example", Audience: []string{"orders"},
+})
+if err != nil {
+    return err
+}
+mux.Handle("/orders", in.HTTP(orders))
+```
+
+The resource server authenticates with HTTP Basic, or with a Bearer token from
+`Tokens`, such as a `ClientCredentials` source. An active token becomes claims
+like a JWT's: `sub`, `tid`, `iss`, `aud`, `exp`, `iat`, `nbf`, `jti` and
+`scope`, with the whole response in `Raw`. When `Issuer` or `Audience` is set
+it must match, and the subject must not be empty unless `AllowEmptySubject`.
+Active results are cached for `CacheTTL` (default one minute) but never past
+`exp`, inactive ones for `NegativeTTL` (default ten seconds), and concurrent
+misses share one request, bounded by `Timeout` (default five seconds). An
+endpoint failure is `ErrKeysUnavailable`. `Forward` passes the opaque token
+on like a JWT.
+
+### Client certificates
+
+`NewMTLS` reads the identity of a client certificate that the TLS server
+verified, so set `ClientAuth: tls.RequireAndVerifyClientCert` and `ClientCAs`
+in its `tls.Config`.
+
+```go
+m, err := seal.NewMTLS(seal.MTLSConfig{
+    Allow: []string{"spiffe://prod.example/ns/*/sa/orders", "dns:*.billing.internal"},
+    Scopes: map[string][]string{"spiffe://prod.example/ns/*/sa/orders": {"orders:write"}},
+})
+if err != nil {
+    return err
+}
+mux.Handle("/orders", m.HTTP(orders))
+```
+
+`Allow` entries are `uri:`, `dns:`, `email:` or `cn:` followed by a
+`path.Match` pattern, or a `spiffe://` pattern for a URI SAN; `*` does not
+match `/`. The subject is the certificate's SPIFFE ID, else its first URI, DNS
+name or email SAN, else its common name; `Scopes` grants scopes per entry.
+A request without a verified certificate gets 401, and one whose certificate
+matches no entry 403. For gRPC, pass the `tls.ConnectionState` from
+`credentials.TLSInfo` to `AuthenticateTLS`.
+
+## Performance
+
+Apple M4, Go 1.27, `make bench`. Times are per operation.
+
+| Benchmark | Time | Allocations |
+| --- | --- | --- |
+| `Verifier.Verify`, EdDSA | 28.8 µs | 28 |
+| `Verifier.Verify`, HS256 | 2.5 µs | 34 |
+| `APIKeyVerifier.Verify`, cached record | 254 ns | 0 |
+| `APIKeyVerifier.AuthenticateRequest`, cached record | 267 ns | 1 |
+| `APIKeyVerifier.Verify`, wrong checksum | 32 ns | 0 |
+| `HMACVerifier.AuthenticateRequest`, 9-byte body | 1.0 µs | 18 |
+| `HMACSigner.Sign`, 9-byte body | 1.0 µs | 29 |
+| `Introspector.Verify`, cached token | 48 ns | 0 |
+| `MTLS.Identify` | 422 ns | 12 |
 
 Run `make check` for unit tests and runnable examples. To verify a token from
 your provider, set `ORDERS_ISSUER`, `ORDERS_JWKS_URL`, and `ORDERS_TOKEN`, then

@@ -104,6 +104,13 @@ type verificationKey struct {
 // address or AllowHTTP is set; NewVerifier rejects any other. Symmetric
 // (oct) keys in the fetched set are ignored.
 func JWKS(rawURL string, cfg JWKSConfig) KeySource {
+	cfg, invalid := cfg.normalize()
+	return newRemoteKeys(rawURL, cfg, invalid)
+}
+
+// normalize fills in the defaults of cfg, and a client whose redirects must
+// meet the URL rule, and reports what Validate does.
+func (cfg JWKSConfig) normalize() (JWKSConfig, error) {
 	invalid := cfg.Validate()
 	if cfg.TTL <= 0 {
 		cfg.TTL = time.Hour
@@ -122,13 +129,13 @@ func JWKS(rawURL string, cfg JWKSConfig) KeySource {
 	next := client.CheckRedirect
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if !secureURL(req.URL, cfg.AllowHTTP) {
-			return errors.New("seal: JWKS redirect to a URL without HTTPS")
+			return errors.New("seal: redirect to a URL without HTTPS")
 		}
 		if next != nil {
 			return next(req, via)
 		}
 		if len(via) >= 10 {
-			return errors.New("seal: stopped after 10 JWKS redirects")
+			return errors.New("seal: stopped after 10 redirects")
 		}
 		return nil
 	}
@@ -136,14 +143,19 @@ func JWKS(rawURL string, cfg JWKSConfig) KeySource {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	s := &remoteKeys{url: rawURL, cfg: cfg}
+	if invalid != nil {
+		invalid = fmt.Errorf("seal: invalid JWKS configuration: %w", invalid)
+	}
+	return cfg, invalid
+}
+
+// newRemoteKeys returns a JWKS key source with a normalized configuration.
+func newRemoteKeys(rawURL string, cfg JWKSConfig, invalid error) *remoteKeys {
+	s := &remoteKeys{url: rawURL, cfg: cfg, cfgErr: invalid}
 	if u, err := url.Parse(rawURL); err != nil || !u.IsAbs() || u.Hostname() == "" {
 		s.urlErr = errors.New("seal: an absolute JWKS URL with a host is required")
 	} else if !secureURL(u, cfg.AllowHTTP) {
 		s.urlErr = errors.New("seal: the JWKS URL must use HTTPS or explicitly permitted HTTP")
-	}
-	if invalid != nil {
-		s.cfgErr = fmt.Errorf("seal: invalid JWKS configuration: %w", invalid)
 	}
 	return s
 }

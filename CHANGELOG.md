@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- `RequestAuthenticator`, implemented by every authenticator in seal, and `Authenticated(a, challenge, next)`, which answers 401, 403 or 503 by the error. `Verifier` gained `AuthenticateRequest`, and `Verifier.HTTP` is now built on `Authenticated`, with unchanged responses.
+- API keys: `GenerateAPIKey` makes prefixed base62 keys with a CRC-32 checksum, `HashAPIKey` hashes them with SHA-256 for storage, and `APIKeyVerifier` checks them against an `APIKeyStore` (or `StaticAPIKeys`) with a constant-time hash comparison, expiry, a bounded per-ID cache and header, query or Bearer extraction.
+- HMAC request signing: `HMACSigner` signs a request, or every request as an `http.RoundTripper`, over the method, path, query, chosen headers, body digest, timestamp, key ID and optional nonce; `HMACVerifier` checks it within a clock skew window against an `HMACKeyStore` (or `StaticHMACKeys`), with optional replay protection through a `NonceCache` (`NewNonceCache` is in memory).
+- OpenID Connect discovery: `OIDC` is a key source that finds the JWKS through the provider's discovery document and refreshes it like a key set, and `Discover` returns the `ProviderMetadata`.
+- RFC 7662 token introspection: `Introspector` verifies opaque bearer tokens with HTTP Basic or Bearer client authentication, issuer and audience checks, a timeout, and a cache of active results bounded by `exp` and of inactive ones.
+- Mutual TLS: `MTLS` reads the identity of a verified client certificate, preferring its SPIFFE ID, and checks it against `uri:`, `dns:`, `email:` and `cn:` patterns, granting scopes per pattern. `AuthenticateTLS` takes a `tls.ConnectionState`, such as gRPC's.
+- `APIKeyConfig`, `HMACConfig`, `IntrospectionConfig` and `MTLSConfig` carry conf and YAML tags and a `Validate` method, like the other configurations.
+
+### Changed
+
+- `ErrKeysUnavailable` also reports a failing API key store, HMAC key store, nonce cache or introspection endpoint, not only a failing key source.
+- JWKS redirect errors no longer name JWKS, as the same client policy now serves OpenID Provider discovery.
+
 ## [0.2.0] - 2026-12-14
 
 Released as `v0.2.0`.

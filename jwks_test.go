@@ -553,7 +553,7 @@ func TestJWKSRejectsInsecureURLsAndRedirects(t *testing.T) {
 		http.Redirect(w, r, "/again", http.StatusFound)
 	}))
 	defer loop.Close()
-	if _, err := JWKS(loop.URL, JWKSConfig{}).Key(t.Context(), "orders", "EdDSA"); err == nil || !strings.Contains(err.Error(), "10 JWKS redirects") {
+	if _, err := JWKS(loop.URL, JWKSConfig{}).Key(t.Context(), "orders", "EdDSA"); err == nil || !strings.Contains(err.Error(), "10 redirects") {
 		t.Fatal(err)
 	}
 }

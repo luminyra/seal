@@ -1,0 +1,117 @@
+package seal
+
+import (
+	"context"
+	"sync"
+	"time"
+)
+
+// cache holds values that expire, loading a missing or expired value once
+// for all concurrent callers. Callers can cancel their waits independently;
+// the load itself runs to completion, bounded by timeout, so a cancelled
+// request does not waste the work of the others.
+type cache[K comparable, V any] struct {
+	size    int              // most entries kept; zero or less caches nothing
+	timeout time.Duration    // bound on one load
+	now     func() time.Time // current time
+	keep    func(K) K        // copies a key before it is stored, if not nil
+	// load reports the value of a key and how long it stays fresh. A load
+	// error, or a freshness of zero or less, is not cached.
+	load func(ctx context.Context, key K) (V, time.Duration, error)
+
+	mu      sync.RWMutex
+	entries map[K]cacheEntry[V]
+	calls   map[K]*cacheCall[V]
+}
+
+type cacheEntry[V any] struct {
+	value   V
+	expires time.Time
+}
+
+type cacheCall[V any] struct {
+	done  chan struct{}
+	value V
+	err   error
+}
+
+// cacheEvictScan bounds how many entries one insertion into a full cache
+// visits looking for expired ones.
+const cacheEvictScan = 8
+
+func newCache[K comparable, V any](size int, timeout time.Duration, now func() time.Time, load func(context.Context, K) (V, time.Duration, error)) *cache[K, V] {
+	return &cache[K, V]{
+		size: size, timeout: timeout, now: now, load: load,
+		entries: make(map[K]cacheEntry[V]), calls: make(map[K]*cacheCall[V]),
+	}
+}
+
+// get returns the value of key while it is fresh, and otherwise loads it.
+func (c *cache[K, V]) get(ctx context.Context, key K) (V, error) {
+	c.mu.RLock()
+	entry, ok := c.entries[key]
+	c.mu.RUnlock()
+	if ok && c.now().Before(entry.expires) {
+		return entry.value, nil
+	}
+	var zero V
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	c.mu.Lock()
+	call := c.calls[key]
+	if call == nil {
+		if entry, ok := c.entries[key]; ok && c.now().Before(entry.expires) {
+			c.mu.Unlock()
+			return entry.value, nil
+		}
+		if c.keep != nil {
+			key = c.keep(key)
+		}
+		call = &cacheCall[V]{done: make(chan struct{})}
+		c.calls[key] = call
+		go c.fill(context.WithoutCancel(ctx), key, call)
+	}
+	c.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	case <-call.done:
+		if err := ctx.Err(); err != nil {
+			return zero, err
+		}
+		return call.value, call.err
+	}
+}
+
+func (c *cache[K, V]) fill(ctx context.Context, key K, call *cacheCall[V]) {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	value, ttl, err := c.load(ctx, key)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err == nil && ttl > 0 && c.size > 0 {
+		c.put(key, value, c.now().Add(ttl))
+	}
+	call.value, call.err = value, err
+	delete(c.calls, key)
+	close(call.done)
+}
+
+// put stores value under key. A full cache first drops an arbitrary entry
+// and any expired ones among the few it visits, so an insertion costs the
+// same however large the cache is.
+func (c *cache[K, V]) put(key K, value V, expires time.Time) {
+	if _, found := c.entries[key]; !found && len(c.entries) >= c.size {
+		now, visited := c.now(), 0
+		for k, e := range c.entries {
+			if visited == 0 || !now.Before(e.expires) {
+				delete(c.entries, k)
+			}
+			if visited++; visited == cacheEvictScan {
+				break
+			}
+		}
+	}
+	c.entries[key] = cacheEntry[V]{value: value, expires: expires}
+}
