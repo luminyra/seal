@@ -1,4 +1,4 @@
-<img align="right" src="https://images.luminyra.dev/luminyra/github/seal/logo-v4.webp" alt="A wax seal with a checkmark." width="96" height="96">
+<img align="right" src="https://images.luminyra.dev/luminyra/github/seal/logo-v5.webp" alt="A coral wax seal on a cream credential slip." width="96" height="96">
 
 # seal
 
