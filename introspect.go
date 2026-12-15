@@ -18,54 +18,54 @@ import (
 )
 
 // IntrospectionConfig configures an Introspector. Its tags let
-// github.com/luminyra/conf and YAML decoders fill it; nest it in a service's
+// github.com/luminyra/conf and TOML decoders fill it; nest it in a service's
 // configuration under env:"INTROSPECTION" to read INTROSPECTION_URL,
 // INTROSPECTION_CLIENT_SECRET and so on. Tokens, Client and Now are set in
 // code.
 type IntrospectionConfig struct {
 	// URL is the RFC 7662 introspection endpoint. It must use https, unless
 	// its host is a loopback address or AllowHTTP is set.
-	URL string `yaml:"url" json:"url" env:"URL" required:"true" usage:"OAuth 2.0 token introspection endpoint URL"`
+	URL string `toml:"url" json:"url" env:"URL" required:"true" usage:"OAuth 2.0 token introspection endpoint URL"`
 	// ClientID authenticates the resource server with HTTP Basic.
-	ClientID string `yaml:"client_id" json:"client_id" env:"CLIENT_ID" usage:"client ID for HTTP Basic authentication"`
+	ClientID string `toml:"client_id" json:"client_id" env:"CLIENT_ID" usage:"client ID for HTTP Basic authentication"`
 	// ClientSecret authenticates the resource server with HTTP Basic.
-	ClientSecret string `yaml:"client_secret" json:"client_secret" env:"CLIENT_SECRET" secret:"true" usage:"client secret for HTTP Basic authentication"`
+	ClientSecret string `toml:"client_secret" json:"client_secret" env:"CLIENT_SECRET" secret:"true" usage:"client secret for HTTP Basic authentication"`
 	// Issuer, when set, must match the iss of an active token.
-	Issuer string `yaml:"issuer" json:"issuer" env:"ISSUER" usage:"expected iss of active tokens; empty for any"`
+	Issuer string `toml:"issuer" json:"issuer" env:"ISSUER" usage:"expected iss of active tokens; empty for any"`
 	// Audience, when set, lists accepted recipients, one of which must be in
 	// the aud of an active token.
-	Audience []string `yaml:"audience" json:"audience" env:"AUDIENCE" usage:"accepted aud values; empty for any"`
+	Audience []string `toml:"audience" json:"audience" env:"AUDIENCE" usage:"accepted aud values; empty for any"`
 	// TokenTypeHint is sent as token_type_hint, unless empty.
-	TokenTypeHint string `yaml:"token_type_hint" json:"token_type_hint" env:"TOKEN_TYPE_HINT" usage:"token_type_hint to send; empty for none"`
+	TokenTypeHint string `toml:"token_type_hint" json:"token_type_hint" env:"TOKEN_TYPE_HINT" usage:"token_type_hint to send; empty for none"`
 	// CacheTTL is how long an active token's result is reused, and never
 	// past its exp. It is also how long a revoked token keeps working. Zero
 	// selects one minute; a negative value asks the endpoint every time.
-	CacheTTL time.Duration `yaml:"cache_ttl" json:"cache_ttl" env:"CACHE_TTL" default:"1m" usage:"how long an active token is cached; negative for not at all"`
+	CacheTTL time.Duration `toml:"cache_ttl" json:"cache_ttl" env:"CACHE_TTL" default:"1m" usage:"how long an active token is cached; negative for not at all"`
 	// NegativeTTL is how long an inactive or rejected token's result is
 	// reused. Zero selects ten seconds; a negative value does not cache it.
-	NegativeTTL time.Duration `yaml:"negative_ttl" json:"negative_ttl" env:"NEGATIVE_TTL" default:"10s" usage:"how long an inactive token is cached; negative for not at all"`
+	NegativeTTL time.Duration `toml:"negative_ttl" json:"negative_ttl" env:"NEGATIVE_TTL" default:"10s" usage:"how long an inactive token is cached; negative for not at all"`
 	// MaxConcurrentLoads bounds simultaneous backend loads. Zero selects 32.
-	MaxConcurrentLoads int `yaml:"max_concurrent_loads" json:"max_concurrent_loads" env:"MAX_CONCURRENT_LOADS" default:"32" usage:"maximum concurrent backend loads"`
+	MaxConcurrentLoads int `toml:"max_concurrent_loads" json:"max_concurrent_loads" env:"MAX_CONCURRENT_LOADS" default:"32" usage:"maximum concurrent backend loads"`
 	// CacheSize is the most results cached. Zero selects 10000.
-	CacheSize int `yaml:"cache_size" json:"cache_size" env:"CACHE_SIZE" default:"10000" usage:"most introspection results cached"`
+	CacheSize int `toml:"cache_size" json:"cache_size" env:"CACHE_SIZE" default:"10000" usage:"most introspection results cached"`
 	// Timeout bounds one introspection request. Zero selects five seconds.
-	Timeout time.Duration `yaml:"timeout" json:"timeout" env:"TIMEOUT" default:"5s" usage:"introspection request timeout"`
+	Timeout time.Duration `toml:"timeout" json:"timeout" env:"TIMEOUT" default:"5s" usage:"introspection request timeout"`
 	// AllowHTTP permits a plain http URL, such as inside a service mesh that
 	// encrypts traffic.
-	AllowHTTP bool `yaml:"allow_http" json:"allow_http" env:"ALLOW_HTTP" usage:"permit a plain http introspection URL"`
+	AllowHTTP bool `toml:"allow_http" json:"allow_http" env:"ALLOW_HTTP" usage:"permit a plain http introspection URL"`
 	// AllowEmptySubject accepts active tokens without a sub. By default they
 	// are rejected, so Claims.Subject always identifies the caller.
-	AllowEmptySubject bool `yaml:"allow_empty_subject" json:"allow_empty_subject" env:"ALLOW_EMPTY_SUBJECT" usage:"accept tokens without a subject"`
+	AllowEmptySubject bool `toml:"allow_empty_subject" json:"allow_empty_subject" env:"ALLOW_EMPTY_SUBJECT" usage:"accept tokens without a subject"`
 	// Tokens, when set, authenticates the resource server with a Bearer
 	// token instead of HTTP Basic, such as a ClientCredentials source. It
 	// is not configurable.
-	Tokens TokenSource `yaml:"-" json:"-"`
+	Tokens TokenSource `toml:"-" json:"-"`
 	// Client performs introspection requests. Nil selects a default client.
 	// Redirects are not followed. It is not configurable.
-	Client *http.Client `yaml:"-" json:"-"`
+	Client *http.Client `toml:"-" json:"-"`
 	// Now supplies the current time. Nil uses time.Now. It is not
 	// configurable.
-	Now func() time.Time `yaml:"-" json:"-"`
+	Now func() time.Time `toml:"-" json:"-"`
 }
 
 // Validate reports each invalid setting named by its key, such as url, so

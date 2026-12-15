@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-// MTLSConfig configures MTLS. Its tags let github.com/luminyra/conf and YAML
+// MTLSConfig configures MTLS. Its tags let github.com/luminyra/conf and TOML
 // decoders fill it; nest it in a service's configuration under env:"MTLS" to
 // read MTLS_ALLOW.
 type MTLSConfig struct {
@@ -25,11 +25,11 @@ type MTLSConfig struct {
 	// "cn:billing". An entry starting with "spiffe://" is a URI pattern,
 	// such as "spiffe://prod.example/ns/*/sa/orders". In a pattern, "*"
 	// matches any run of characters other than "/".
-	Allow []string `yaml:"allow" json:"allow" env:"ALLOW" required:"true" usage:"accepted client identities, such as spiffe://example.org/ns/*/sa/orders or dns:*.internal"`
+	Allow []string `toml:"allow" json:"allow" env:"ALLOW" required:"true" usage:"accepted client identities, such as spiffe://example.org/ns/*/sa/orders or dns:*.internal"`
 	// Scopes grants scopes to the clients matching an Allow entry, keyed by
 	// the entry. A client gets the scopes of every entry it matches. It is
 	// read from files only, not from the environment.
-	Scopes map[string][]string `yaml:"scopes" json:"scopes" env:"-" usage:"scopes granted per Allow entry"`
+	Scopes map[string][]string `toml:"scopes" json:"scopes" env:"-" usage:"scopes granted per Allow entry"`
 }
 
 type mtlsPattern struct {

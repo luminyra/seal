@@ -68,7 +68,7 @@ func TestConfigValidate(t *testing.T) {
 	}
 }
 
-// The tags follow conf: configurable fields have yaml, json and env keys,
+// The tags follow conf: configurable fields have toml, json and env keys,
 // the secret is marked, and fields set in code are excluded.
 func TestConfigTags(t *testing.T) {
 	for _, typ := range []reflect.Type{
@@ -76,20 +76,20 @@ func TestConfigTags(t *testing.T) {
 		reflect.TypeFor[APIKeyConfig](), reflect.TypeFor[HMACConfig](), reflect.TypeFor[IntrospectionConfig](), reflect.TypeFor[MTLSConfig](),
 	} {
 		for f := range typ.Fields() {
-			yaml, json, env := f.Tag.Get("yaml"), f.Tag.Get("json"), f.Tag.Get("env")
+			tomlKey, json, env := f.Tag.Get("toml"), f.Tag.Get("json"), f.Tag.Get("env")
 			switch f.Type.Kind() {
 			case reflect.Func, reflect.Interface, reflect.Pointer:
-				if yaml != "-" || json != "-" || env != "" {
+				if tomlKey != "-" || json != "-" || env != "" {
 					t.Errorf("%s.%s is configurable", typ.Name(), f.Name)
 				}
 			case reflect.Map:
 				// conf cannot read a map of lists from the environment.
-				if yaml == "" || yaml != json || env != "-" {
-					t.Errorf("%s.%s: yaml %q json %q env %q", typ.Name(), f.Name, yaml, json, env)
+				if tomlKey == "" || tomlKey != json || env != "-" {
+					t.Errorf("%s.%s: toml %q json %q env %q", typ.Name(), f.Name, tomlKey, json, env)
 				}
 			default:
-				if yaml == "" || yaml != json || env != strings.ToUpper(yaml) {
-					t.Errorf("%s.%s: yaml %q json %q env %q", typ.Name(), f.Name, yaml, json, env)
+				if tomlKey == "" || tomlKey != json || env != strings.ToUpper(tomlKey) {
+					t.Errorf("%s.%s: toml %q json %q env %q", typ.Name(), f.Name, tomlKey, json, env)
 				}
 			}
 			if (f.Tag.Get("secret") == "true") != (f.Name == "ClientSecret") {

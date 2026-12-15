@@ -21,28 +21,28 @@ type TokenSource interface {
 }
 
 // ClientConfig configures the OAuth 2.0 client credentials grant. Its tags
-// let github.com/luminyra/conf and YAML decoders fill it; nest it in a
+// let github.com/luminyra/conf and TOML decoders fill it; nest it in a
 // service's configuration under env:"OAUTH" to read OAUTH_TOKEN_URL,
 // OAUTH_CLIENT_SECRET and so on. Client and Now are set in code.
 type ClientConfig struct {
 	// TokenURL is the token endpoint. It must use https, unless its host is
 	// a loopback address or AllowHTTP is set.
-	TokenURL string `yaml:"token_url" json:"token_url" env:"TOKEN_URL" required:"true" usage:"OAuth 2.0 token endpoint URL"`
+	TokenURL string `toml:"token_url" json:"token_url" env:"TOKEN_URL" required:"true" usage:"OAuth 2.0 token endpoint URL"`
 	// ClientID authenticates the client with HTTP Basic.
-	ClientID string `yaml:"client_id" json:"client_id" env:"CLIENT_ID" required:"true" usage:"OAuth 2.0 client ID"`
+	ClientID string `toml:"client_id" json:"client_id" env:"CLIENT_ID" required:"true" usage:"OAuth 2.0 client ID"`
 	// ClientSecret authenticates the client with HTTP Basic.
-	ClientSecret string `yaml:"client_secret" json:"client_secret" env:"CLIENT_SECRET" required:"true" secret:"true" usage:"OAuth 2.0 client secret"`
+	ClientSecret string `toml:"client_secret" json:"client_secret" env:"CLIENT_SECRET" required:"true" secret:"true" usage:"OAuth 2.0 client secret"`
 	// Scopes requests a subset of the client's scopes. Empty requests all.
-	Scopes []string `yaml:"scopes" json:"scopes" env:"SCOPES" usage:"scopes to request; empty for all"`
+	Scopes []string `toml:"scopes" json:"scopes" env:"SCOPES" usage:"scopes to request; empty for all"`
 	// AllowHTTP permits a plain http TokenURL, such as inside a service mesh
 	// that encrypts traffic.
-	AllowHTTP bool `yaml:"allow_http" json:"allow_http" env:"ALLOW_HTTP" usage:"permit a plain http token URL"`
+	AllowHTTP bool `toml:"allow_http" json:"allow_http" env:"ALLOW_HTTP" usage:"permit a plain http token URL"`
 	// Client performs token requests. Nil selects a client with a ten-second
 	// timeout. It is not configurable.
-	Client *http.Client `yaml:"-" json:"-"`
+	Client *http.Client `toml:"-" json:"-"`
 	// Now supplies the current time. Nil uses time.Now. It is not
 	// configurable.
-	Now func() time.Time `yaml:"-" json:"-"`
+	Now func() time.Time `toml:"-" json:"-"`
 }
 
 // Validate reports each invalid setting named by its key, such as

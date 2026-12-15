@@ -15,33 +15,33 @@ import (
 )
 
 // JWKSConfig controls how the verifier fetches and caches a trusted key set.
-// Its tags let github.com/luminyra/conf and YAML decoders fill it; nest it in
+// Its tags let github.com/luminyra/conf and TOML decoders fill it; nest it in
 // a service's configuration under env:"JWKS" to read JWKS_TTL and so on.
 // Client and Now are set in code.
 type JWKSConfig struct {
 	// TTL caps key-set freshness. Zero selects one hour.
-	TTL time.Duration `yaml:"ttl" json:"ttl" env:"TTL" default:"1h" usage:"longest time a fetched key set is fresh"`
+	TTL time.Duration `toml:"ttl" json:"ttl" env:"TTL" default:"1h" usage:"longest time a fetched key set is fresh"`
 	// MinRefresh is the shortest interval between a successful fetch and a
 	// refresh triggered by an unknown key ID, so tokens with made-up key IDs
 	// cannot flood the issuer. It does not delay refreshing an expired key
 	// set. It is also the least freshness taken from a Cache-Control header,
 	// unless TTL is shorter. Zero selects one minute.
-	MinRefresh time.Duration `yaml:"min_refresh" json:"min_refresh" env:"MIN_REFRESH" default:"1m" usage:"shortest interval between refreshes for unknown key IDs"`
+	MinRefresh time.Duration `toml:"min_refresh" json:"min_refresh" env:"MIN_REFRESH" default:"1m" usage:"shortest interval between refreshes for unknown key IDs"`
 	// MaxStale is how long after expiry the last fetched key set stays in use
 	// while refreshing it fails. Zero selects one hour; a negative value
 	// rejects every token once the key set expires and cannot be refreshed.
-	MaxStale time.Duration `yaml:"max_stale" json:"max_stale" env:"MAX_STALE" default:"1h" usage:"how long an expired key set stays in use while refreshing fails; negative for not at all"`
+	MaxStale time.Duration `toml:"max_stale" json:"max_stale" env:"MAX_STALE" default:"1h" usage:"how long an expired key set stays in use while refreshing fails; negative for not at all"`
 	// AllowHTTP permits a plain http URL whose host is not a loopback
 	// address, such as inside a service mesh that encrypts traffic. Without
 	// it the URL, and any redirect, must use https.
-	AllowHTTP bool `yaml:"allow_http" json:"allow_http" env:"ALLOW_HTTP" usage:"permit a plain http JWKS URL"`
+	AllowHTTP bool `toml:"allow_http" json:"allow_http" env:"ALLOW_HTTP" usage:"permit a plain http JWKS URL"`
 	// Client performs key-set requests. Nil selects a client with a
 	// ten-second timeout. Its redirects must meet the same URL rule. It is
 	// not configurable.
-	Client *http.Client `yaml:"-" json:"-"`
+	Client *http.Client `toml:"-" json:"-"`
 	// Now supplies the current time. Nil uses time.Now. It is not
 	// configurable.
-	Now func() time.Time `yaml:"-" json:"-"`
+	Now func() time.Time `toml:"-" json:"-"`
 }
 
 // Validate reports a negative TTL or MinRefresh, named by its key, so that

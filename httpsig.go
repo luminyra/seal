@@ -336,36 +336,36 @@ func (c *memoryNonces) Use(_ context.Context, nonce string, expires time.Time) (
 }
 
 // HMACConfig configures an HMACVerifier. Its tags let
-// github.com/luminyra/conf and YAML decoders fill it; nest it in a service's
+// github.com/luminyra/conf and TOML decoders fill it; nest it in a service's
 // configuration under env:"HMAC" to read HMAC_SKEW and so on. Keys, Nonces
 // and Now are set in code.
 type HMACConfig struct {
 	// Headers lists the headers every signature must cover, besides the
 	// method, path, query and body. Empty selects host.
-	Headers []string `yaml:"headers" json:"headers" env:"HEADERS" usage:"headers every signature must cover; empty for host"`
+	Headers []string `toml:"headers" json:"headers" env:"HEADERS" usage:"headers every signature must cover; empty for host"`
 	// Skew is the largest accepted difference between the signature
 	// timestamp and the current time. Zero selects five minutes.
-	Skew time.Duration `yaml:"skew" json:"skew" env:"SKEW" default:"5m" usage:"largest accepted clock difference"`
+	Skew time.Duration `toml:"skew" json:"skew" env:"SKEW" default:"5m" usage:"largest accepted clock difference"`
 	// MaxBody is the largest body, in bytes, that is read to check its
 	// digest. Zero selects 10 MiB.
-	MaxBody int64 `yaml:"max_body" json:"max_body" env:"MAX_BODY" default:"10485760" usage:"largest signed body in bytes"`
+	MaxBody int64 `toml:"max_body" json:"max_body" env:"MAX_BODY" default:"10485760" usage:"largest signed body in bytes"`
 	// CacheTTL is how long a looked-up key, or the absence of one, is
 	// reused. Zero selects one minute; a negative value asks the store
 	// every time.
-	CacheTTL time.Duration `yaml:"cache_ttl" json:"cache_ttl" env:"CACHE_TTL" default:"1m" usage:"how long a key is cached; negative for not at all"`
+	CacheTTL time.Duration `toml:"cache_ttl" json:"cache_ttl" env:"CACHE_TTL" default:"1m" usage:"how long a key is cached; negative for not at all"`
 	// MaxConcurrentLoads bounds simultaneous backend loads. Zero selects 32.
-	MaxConcurrentLoads int `yaml:"max_concurrent_loads" json:"max_concurrent_loads" env:"MAX_CONCURRENT_LOADS" default:"32" usage:"maximum concurrent backend loads"`
+	MaxConcurrentLoads int `toml:"max_concurrent_loads" json:"max_concurrent_loads" env:"MAX_CONCURRENT_LOADS" default:"32" usage:"maximum concurrent backend loads"`
 	// CacheSize is the most keys cached. Zero selects 10000.
-	CacheSize int `yaml:"cache_size" json:"cache_size" env:"CACHE_SIZE" default:"10000" usage:"most keys cached"`
+	CacheSize int `toml:"cache_size" json:"cache_size" env:"CACHE_SIZE" default:"10000" usage:"most keys cached"`
 	// Keys holds the shared secrets. It is not configurable.
-	Keys HMACKeyStore `yaml:"-" json:"-"`
+	Keys HMACKeyStore `toml:"-" json:"-"`
 	// Nonces, when set, requires a nonce in every signature and rejects
 	// one it has seen within the clock skew window. Nil accepts replays
 	// within that window. It is not configurable.
-	Nonces NonceCache `yaml:"-" json:"-"`
+	Nonces NonceCache `toml:"-" json:"-"`
 	// Now supplies the current time. Nil uses time.Now. It is not
 	// configurable.
-	Now func() time.Time `yaml:"-" json:"-"`
+	Now func() time.Time `toml:"-" json:"-"`
 }
 
 // Validate reports each invalid setting named by its key, such as skew, so

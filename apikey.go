@@ -183,34 +183,34 @@ func apiKeyID(key, prefix string) (id [apiKeyIDLen]byte, ok bool) {
 }
 
 // APIKeyConfig configures an APIKeyVerifier. Its tags let
-// github.com/luminyra/conf and YAML decoders fill it; nest it in a service's
+// github.com/luminyra/conf and TOML decoders fill it; nest it in a service's
 // configuration under env:"API_KEYS" to read API_KEYS_PREFIX and so on.
 // Store and Now are set in code.
 type APIKeyConfig struct {
 	// Prefix is the prefix of accepted keys, as given to GenerateAPIKey.
-	Prefix string `yaml:"prefix" json:"prefix" env:"PREFIX" required:"true" usage:"prefix of accepted API keys"`
+	Prefix string `toml:"prefix" json:"prefix" env:"PREFIX" required:"true" usage:"prefix of accepted API keys"`
 	// Header is the request header that carries the key. Empty selects
 	// X-API-Key.
-	Header string `yaml:"header" json:"header" env:"HEADER" default:"X-API-Key" usage:"request header carrying the API key"`
+	Header string `toml:"header" json:"header" env:"HEADER" default:"X-API-Key" usage:"request header carrying the API key"`
 	// Query names a query parameter that may carry the key instead. Empty
 	// disables it. Query strings end up in access logs, so prefer headers.
-	Query string `yaml:"query" json:"query" env:"QUERY" usage:"query parameter carrying the API key; empty for none"`
+	Query string `toml:"query" json:"query" env:"QUERY" usage:"query parameter carrying the API key; empty for none"`
 	// Bearer also accepts the key as a Bearer token in the Authorization
 	// header.
-	Bearer bool `yaml:"bearer" json:"bearer" env:"BEARER" usage:"also accept the API key as a Bearer token"`
+	Bearer bool `toml:"bearer" json:"bearer" env:"BEARER" usage:"also accept the API key as a Bearer token"`
 	// CacheTTL is how long a looked-up record, or the absence of one, is
 	// reused, which is also how long a revoked key keeps working. Zero
 	// selects one minute; a negative value asks the store every time.
-	CacheTTL time.Duration `yaml:"cache_ttl" json:"cache_ttl" env:"CACHE_TTL" default:"1m" usage:"how long a key record is cached; negative for not at all"`
+	CacheTTL time.Duration `toml:"cache_ttl" json:"cache_ttl" env:"CACHE_TTL" default:"1m" usage:"how long a key record is cached; negative for not at all"`
 	// MaxConcurrentLoads bounds simultaneous backend loads. Zero selects 32.
-	MaxConcurrentLoads int `yaml:"max_concurrent_loads" json:"max_concurrent_loads" env:"MAX_CONCURRENT_LOADS" default:"32" usage:"maximum concurrent backend loads"`
+	MaxConcurrentLoads int `toml:"max_concurrent_loads" json:"max_concurrent_loads" env:"MAX_CONCURRENT_LOADS" default:"32" usage:"maximum concurrent backend loads"`
 	// CacheSize is the most records cached. Zero selects 10000.
-	CacheSize int `yaml:"cache_size" json:"cache_size" env:"CACHE_SIZE" default:"10000" usage:"most key records cached"`
+	CacheSize int `toml:"cache_size" json:"cache_size" env:"CACHE_SIZE" default:"10000" usage:"most key records cached"`
 	// Store holds the key records. It is not configurable.
-	Store APIKeyStore `yaml:"-" json:"-"`
+	Store APIKeyStore `toml:"-" json:"-"`
 	// Now supplies the current time. Nil uses time.Now. It is not
 	// configurable.
-	Now func() time.Time `yaml:"-" json:"-"`
+	Now func() time.Time `toml:"-" json:"-"`
 }
 
 // Validate reports each invalid setting named by its key, such as prefix, so

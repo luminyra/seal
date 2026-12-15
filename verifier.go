@@ -114,28 +114,28 @@ func (keys staticKeys) Key(_ context.Context, kid, _ string) (any, error) {
 }
 
 // VerifierConfig defines the expected identity provider and token policy.
-// Its tags let github.com/luminyra/conf and YAML decoders fill it; nest it in
+// Its tags let github.com/luminyra/conf and TOML decoders fill it; nest it in
 // a service's configuration under env:"AUTH" to read AUTH_ISSUER,
 // AUTH_AUDIENCE and so on. Keys and Now are set in code.
 type VerifierConfig struct {
 	// Issuer must match the iss claim exactly.
-	Issuer string `yaml:"issuer" json:"issuer" env:"ISSUER" required:"true" usage:"expected iss claim"`
+	Issuer string `toml:"issuer" json:"issuer" env:"ISSUER" required:"true" usage:"expected iss claim"`
 	// Audience lists accepted recipients. At least one must match.
-	Audience []string `yaml:"audience" json:"audience" env:"AUDIENCE" required:"true" usage:"accepted aud values; one must match"`
+	Audience []string `toml:"audience" json:"audience" env:"AUDIENCE" required:"true" usage:"accepted aud values; one must match"`
 	// Algorithms defaults to RS256, ES256, and EdDSA. HS256 requires opt-in.
-	Algorithms []string `yaml:"algorithms" json:"algorithms" env:"ALGORITHMS" usage:"accepted signing algorithms; empty for RS256, ES256 and EdDSA"`
+	Algorithms []string `toml:"algorithms" json:"algorithms" env:"ALGORITHMS" usage:"accepted signing algorithms; empty for RS256, ES256 and EdDSA"`
 	// Keys is the trusted source of verification keys. It is not
 	// configurable.
-	Keys KeySource `yaml:"-" json:"-"`
+	Keys KeySource `toml:"-" json:"-"`
 	// Leeway allows clock skew for exp, nbf, and iat. Zero selects 30 seconds.
-	Leeway time.Duration `yaml:"leeway" json:"leeway" env:"LEEWAY" default:"30s" usage:"allowed clock skew"`
+	Leeway time.Duration `toml:"leeway" json:"leeway" env:"LEEWAY" default:"30s" usage:"allowed clock skew"`
 	// Now supplies the verification time. Nil uses time.Now. It is not
 	// configurable.
-	Now func() time.Time `yaml:"-" json:"-"`
+	Now func() time.Time `toml:"-" json:"-"`
 	// AllowEmptySubject accepts tokens without a sub claim, or with an
 	// empty one. By default they are rejected, so Claims.Subject always
 	// identifies the caller.
-	AllowEmptySubject bool `yaml:"allow_empty_subject" json:"allow_empty_subject" env:"ALLOW_EMPTY_SUBJECT" usage:"accept tokens without a subject"`
+	AllowEmptySubject bool `toml:"allow_empty_subject" json:"allow_empty_subject" env:"ALLOW_EMPTY_SUBJECT" usage:"accept tokens without a subject"`
 	// Types lists the accepted values of the JOSE typ header, such as
 	// AccessTokenType. When it is set, a token without typ or with another
 	// value is rejected, so that an ID token or a token of another kind from
@@ -143,7 +143,7 @@ type VerifierConfig struct {
 	// 3.11). Values compare case-insensitively, and an "application/" prefix
 	// is ignored on either side, so "at+jwt" matches "application/at+jwt".
 	// Empty accepts any typ, or none.
-	Types []string `yaml:"types" json:"types" env:"TYPES" usage:"accepted typ headers, such as at+jwt; empty accepts any"`
+	Types []string `toml:"types" json:"types" env:"TYPES" usage:"accepted typ headers, such as at+jwt; empty accepts any"`
 }
 
 // AccessTokenType is the typ header of an RFC 9068 access token. Set it as

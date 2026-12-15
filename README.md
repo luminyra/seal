@@ -78,7 +78,7 @@ tokens with `SignerConfig{Type: seal.AccessTokenType}`.
 
 `VerifierConfig`, `JWKSConfig`, `ClientConfig`, `APIKeyConfig`, `HMACConfig`,
 `IntrospectionConfig` and `MTLSConfig` carry tags for
-[conf](https://github.com/luminyra/conf) and YAML, with `ClientSecret` marked
+[conf](https://github.com/luminyra/conf) and TOML, with `ClientSecret` marked
 secret, and check their settings with `Validate`, so a service can load them
 from its configuration. Set key sources, stores, `Client` and `Now` in code.
 
