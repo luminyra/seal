@@ -262,3 +262,26 @@ func TestAuthenticatedEmptyString(t *testing.T) {
 		}
 	}
 }
+
+func TestResealStrict(t *testing.T) {
+	old, active := Key{Secret: key(1)}, Key{Secret: key(2)}
+	keys := ring(t, active, old)
+	for _, plain := range []string{"", "value"} {
+		legacy := ring(t, old).SealStringStrict(plain, "owner")
+		fresh, changed, err := keys.ResealStringStrict(legacy, "owner")
+		if err != nil || !changed || keys.StaleString(fresh) {
+			t.Fatal(changed, err)
+		}
+		if got, err := ring(t, active).OpenStringStrict(fresh, "owner"); err != nil || got != plain {
+			t.Fatal(err)
+		}
+		if got, changed, err := keys.ResealStringStrict(fresh, "owner"); err != nil || changed || got != fresh {
+			t.Fatal("repeated rotation", err)
+		}
+		for _, wrong := range []string{"", legacy, fresh, fresh + "!"} {
+			if got, changed, err := keys.ResealStringStrict(wrong, "other"); err != ErrOpen || changed || got != "" {
+				t.Fatal("unauthenticated result")
+			}
+		}
+	}
+}

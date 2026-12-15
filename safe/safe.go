@@ -238,6 +238,21 @@ func (k *Keyring) OpenStringStrict(sealed, ad string) (string, error) {
 	return string(plain), err
 }
 
+// ResealStringStrict authenticates sealed before returning it, even when
+// its header names the current key. If the scheme or key is stale, it
+// returns a new ciphertext and true. To rotate concurrently, persist the
+// result only if the stored ciphertext still equals sealed.
+func (k *Keyring) ResealStringStrict(sealed, ad string) (string, bool, error) {
+	plain, err := k.OpenStringStrict(sealed, ad)
+	if err != nil {
+		return "", false, err
+	}
+	if !k.StaleString(sealed) {
+		return sealed, false, nil
+	}
+	return k.SealStringStrict(plain, ad), true, nil
+}
+
 // StaleString reports whether sealed, in the text form, was not sealed with
 // the first key, under this keyring's scheme, so that it should be sealed
 // again. That includes a value that is not in the text form at all, such as

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-15
+
+Released as `v0.6.0`.
+
+- Added safe.Keyring.ResealStringStrict for authenticated, restartable text key rotation.
+
 ## [0.5.0] - 2026-12-15
 
 Released as `v0.5.0`.

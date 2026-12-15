@@ -525,6 +525,7 @@ Keys are 32 random bytes in base64, as `safe.GenerateKey` or `openssl rand
 dropping the old key. `NewKeyring(keys ...safe.Key)` takes them in code.
 
 `SealStringStrict` and `OpenStringStrict` authenticate even empty plaintext. The strict reader rejects an empty ciphertext.
+For a rotation batch, call `ResealStringStrict(sealed, ad)`. On success, write the returned ciphertext only when changed and the stored value still matches the old ciphertext. A retry authenticates even a current-key value.
 
 `SealString` writes `seal1:<key ID>:<base64url of nonce, ciphertext and
 tag>`, for a text column; the empty string seals to the empty string. `Seal`
