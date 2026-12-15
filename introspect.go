@@ -44,6 +44,8 @@ type IntrospectionConfig struct {
 	// NegativeTTL is how long an inactive or rejected token's result is
 	// reused. Zero selects ten seconds; a negative value does not cache it.
 	NegativeTTL time.Duration `yaml:"negative_ttl" json:"negative_ttl" env:"NEGATIVE_TTL" default:"10s" usage:"how long an inactive token is cached; negative for not at all"`
+	// MaxConcurrentLoads bounds simultaneous backend loads. Zero selects 32.
+	MaxConcurrentLoads int `yaml:"max_concurrent_loads" json:"max_concurrent_loads" env:"MAX_CONCURRENT_LOADS" default:"32" usage:"maximum concurrent backend loads"`
 	// CacheSize is the most results cached. Zero selects 10000.
 	CacheSize int `yaml:"cache_size" json:"cache_size" env:"CACHE_SIZE" default:"10000" usage:"most introspection results cached"`
 	// Timeout bounds one introspection request. Zero selects five seconds.
@@ -84,6 +86,9 @@ func (cfg IntrospectionConfig) Validate() error {
 	}
 	if slices.Contains(cfg.Audience, "") {
 		errs = append(errs, fieldError{"audience", errors.New("must not contain an empty value")})
+	}
+	if cfg.MaxConcurrentLoads < 0 {
+		errs = append(errs, fieldError{"max_concurrent_loads", errNegative})
 	}
 	if cfg.CacheSize < 0 {
 		errs = append(errs, fieldError{"cache_size", errNegative})
@@ -136,7 +141,7 @@ func NewIntrospector(cfg IntrospectionConfig) (*Introspector, error) {
 	cfg.Client = &client
 	cfg.Audience = slices.Clone(cfg.Audience)
 	in := &Introspector{cfg: cfg}
-	in.cache = newCache(cfg.CacheSize, cfg.Timeout, cfg.Now, in.load)
+	in.cache = newCache(cfg.CacheSize, cfg.MaxConcurrentLoads, cfg.Timeout, cfg.Now, in.load)
 	in.cache.keep = strings.Clone
 	return in, nil
 }

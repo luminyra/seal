@@ -202,6 +202,8 @@ type APIKeyConfig struct {
 	// reused, which is also how long a revoked key keeps working. Zero
 	// selects one minute; a negative value asks the store every time.
 	CacheTTL time.Duration `yaml:"cache_ttl" json:"cache_ttl" env:"CACHE_TTL" default:"1m" usage:"how long a key record is cached; negative for not at all"`
+	// MaxConcurrentLoads bounds simultaneous backend loads. Zero selects 32.
+	MaxConcurrentLoads int `yaml:"max_concurrent_loads" json:"max_concurrent_loads" env:"MAX_CONCURRENT_LOADS" default:"32" usage:"maximum concurrent backend loads"`
 	// CacheSize is the most records cached. Zero selects 10000.
 	CacheSize int `yaml:"cache_size" json:"cache_size" env:"CACHE_SIZE" default:"10000" usage:"most key records cached"`
 	// Store holds the key records. It is not configurable.
@@ -222,6 +224,9 @@ func (cfg APIKeyConfig) Validate() error {
 	}
 	if cfg.Header != "" && !validToken(cfg.Header) {
 		errs = append(errs, fieldError{"header", errors.New("must be a valid header name")})
+	}
+	if cfg.MaxConcurrentLoads < 0 {
+		errs = append(errs, fieldError{"max_concurrent_loads", errNegative})
 	}
 	if cfg.CacheSize < 0 {
 		errs = append(errs, fieldError{"cache_size", errNegative})
@@ -288,7 +293,7 @@ func NewAPIKeyVerifier(cfg APIKeyConfig) (*APIKeyVerifier, error) {
 		prefix: cfg.Prefix, header: textproto.CanonicalMIMEHeaderKey(cfg.Header),
 		query: cfg.Query, bearer: cfg.Bearer, store: cfg.Store, now: cfg.Now, ttl: cfg.CacheTTL,
 	}
-	v.cache = newCache(cfg.CacheSize, apiKeyLoadTimeout, cfg.Now, v.lookup)
+	v.cache = newCache(cfg.CacheSize, cfg.MaxConcurrentLoads, apiKeyLoadTimeout, cfg.Now, v.lookup)
 	return v, nil
 }
 

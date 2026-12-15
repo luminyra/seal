@@ -41,10 +41,13 @@ type cacheCall[V any] struct {
 // visits looking for expired ones.
 const cacheEvictScan = 8
 
-func newCache[K comparable, V comparable](size int, timeout time.Duration, now func() time.Time, load func(context.Context, K) (V, time.Duration, error)) *cache[K, V] {
+func newCache[K comparable, V comparable](size, concurrency int, timeout time.Duration, now func() time.Time, load func(context.Context, K) (V, time.Duration, error)) *cache[K, V] {
+	if concurrency == 0 {
+		concurrency = 32
+	}
 	return &cache[K, V]{
 		size: size, timeout: timeout, now: now, load: load,
-		entries: make(map[K]cacheEntry[V]), negatives: make(map[K]cacheEntry[V]), slots: make(chan struct{}, 32), calls: make(map[K]*cacheCall[V]),
+		entries: make(map[K]cacheEntry[V]), negatives: make(map[K]cacheEntry[V]), slots: make(chan struct{}, concurrency), calls: make(map[K]*cacheCall[V]),
 	}
 }
 

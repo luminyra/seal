@@ -353,6 +353,8 @@ type HMACConfig struct {
 	// reused. Zero selects one minute; a negative value asks the store
 	// every time.
 	CacheTTL time.Duration `yaml:"cache_ttl" json:"cache_ttl" env:"CACHE_TTL" default:"1m" usage:"how long a key is cached; negative for not at all"`
+	// MaxConcurrentLoads bounds simultaneous backend loads. Zero selects 32.
+	MaxConcurrentLoads int `yaml:"max_concurrent_loads" json:"max_concurrent_loads" env:"MAX_CONCURRENT_LOADS" default:"32" usage:"maximum concurrent backend loads"`
 	// CacheSize is the most keys cached. Zero selects 10000.
 	CacheSize int `yaml:"cache_size" json:"cache_size" env:"CACHE_SIZE" default:"10000" usage:"most keys cached"`
 	// Keys holds the shared secrets. It is not configurable.
@@ -383,6 +385,9 @@ func (cfg HMACConfig) Validate() error {
 	}
 	if cfg.MaxBody < 0 {
 		errs = append(errs, fieldError{"max_body", errNegative})
+	}
+	if cfg.MaxConcurrentLoads < 0 {
+		errs = append(errs, fieldError{"max_concurrent_loads", errNegative})
 	}
 	if cfg.CacheSize < 0 {
 		errs = append(errs, fieldError{"cache_size", errNegative})
@@ -448,7 +453,7 @@ func NewHMACVerifier(cfg HMACConfig) (*HMACVerifier, error) {
 	if v.now == nil {
 		v.now = time.Now
 	}
-	v.cache = newCache(cfg.CacheSize, apiKeyLoadTimeout, v.now, v.lookup)
+	v.cache = newCache(cfg.CacheSize, cfg.MaxConcurrentLoads, apiKeyLoadTimeout, v.now, v.lookup)
 	v.cache.keep = strings.Clone
 	return v, nil
 }

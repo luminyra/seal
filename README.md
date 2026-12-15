@@ -82,7 +82,7 @@ tokens with `SignerConfig{Type: seal.AccessTokenType}`.
 secret, and check their settings with `Validate`, so a service can load them
 from its configuration. Set key sources, stores, `Client` and `Now` in code.
 
-Credential caches limit simultaneous backend loads to 32 per verifier. Negative entries have a separate capacity of one eighth of the positive cache, with at least one slot when caching is enabled.
+Credential caches limit simultaneous backend loads to 32 per verifier by default. Configure MaxConcurrentLoads (max_concurrent_loads) for API key, HMAC and introspection verifiers. Zero selects the default. Negative entries have a separate capacity of one eighth of the positive cache, with at least one slot when caching is enabled.
 
 ## Sign tokens
 

@@ -71,7 +71,7 @@ func TestVerifierAuthenticateRequest(t *testing.T) {
 func TestCache(t *testing.T) {
 	clk := newClock()
 	var loads atomic.Int32
-	c := newCache(2, time.Second, clk.Now, func(_ context.Context, key string) (string, time.Duration, error) {
+	c := newCache(2, 0, time.Second, clk.Now, func(_ context.Context, key string) (string, time.Duration, error) {
 		loads.Add(1)
 		if key == "bad" {
 			return "", time.Minute, errors.New("bad key")
@@ -127,7 +127,7 @@ func TestCache(t *testing.T) {
 
 func TestCacheWaiterCancelledAfterLoad(t *testing.T) {
 	release := make(chan struct{})
-	c := newCache(1, time.Second, time.Now, func(ctx context.Context, key string) (int, time.Duration, error) {
+	c := newCache(1, 0, time.Second, time.Now, func(ctx context.Context, key string) (int, time.Duration, error) {
 		<-release
 		return 1, time.Minute, nil
 	})
@@ -152,7 +152,7 @@ func TestCacheWaiterCancelledAfterLoad(t *testing.T) {
 func TestBoundedCredentialLookups(t *testing.T) {
 	var active, peak atomic.Int32
 	release := make(chan struct{})
-	c := newCache(4, time.Second, time.Now, func(ctx context.Context, key int) (*int, time.Duration, error) {
+	c := newCache(4, 3, time.Second, time.Now, func(ctx context.Context, key int) (*int, time.Duration, error) {
 		n := active.Add(1)
 		defer active.Add(-1)
 		for old := peak.Load(); n > old && !peak.CompareAndSwap(old, n); old = peak.Load() {
@@ -164,20 +164,20 @@ func TestBoundedCredentialLookups(t *testing.T) {
 	for i := range 64 {
 		go func() { c.get(t.Context(), i); done <- struct{}{} }()
 	}
-	waitFor(t, func() bool { return active.Load() >= 32 })
+	waitFor(t, func() bool { return active.Load() >= 3 })
 	time.Sleep(20 * time.Millisecond)
 	close(release)
 	for range 64 {
 		<-done
 	}
-	if peak.Load() > 32 {
+	if peak.Load() > 3 {
 		t.Fatal(peak.Load())
 	}
 }
 
 func TestNegativesCannotEvictCredentials(t *testing.T) {
 	loads := 0
-	c := newCache(1, time.Second, time.Now, func(ctx context.Context, key int) (*int, time.Duration, error) {
+	c := newCache(1, 0, time.Second, time.Now, func(ctx context.Context, key int) (*int, time.Duration, error) {
 		if key != 1 {
 			return nil, time.Minute, nil
 		}
