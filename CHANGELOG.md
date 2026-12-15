@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
+Released as `v0.4.0`.
+
 ### Added
 
 - `VerifierConfig.Types` lists the accepted JOSE `typ` headers. When set, a token without `typ` or with another value is rejected, so an ID token from the same issuer is not taken for an access token (RFC 8725, section 3.11). Values compare case-insensitively and ignore an `application/` prefix. It applies to every key source, including `OIDC`, and reads `AUTH_TYPES` through conf. Without it any `typ` is accepted, as before.
