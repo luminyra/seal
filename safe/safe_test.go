@@ -248,3 +248,17 @@ func BenchmarkSealString(b *testing.B) {
 		k.SealString("a provider API key of some length", "provider-1")
 	}
 }
+
+func TestAuthenticatedEmptyString(t *testing.T) {
+	k := ring(t, Key{ID: "1", Secret: key(1)})
+	strict := k
+	v := strict.SealStringStrict("", "a")
+	if plain, err := strict.OpenStringStrict(v, "a"); err != nil || plain != "" {
+		t.Fatal(plain, err)
+	}
+	for _, in := range []string{v, ""} {
+		if _, err := strict.OpenStringStrict(in, "b"); !errors.Is(err, ErrOpen) {
+			t.Fatal(err)
+		}
+	}
+}

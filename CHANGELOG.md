@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Bound credential loads, isolate negative entries, select an allowed mTLS identity, use uncompressed ES256 points and add strict authenticated strings.
+
 ## [0.4.0] - 2026-12-15
 
 Released as `v0.4.0`.

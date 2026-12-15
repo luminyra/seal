@@ -82,6 +82,8 @@ tokens with `SignerConfig{Type: seal.AccessTokenType}`.
 secret, and check their settings with `Validate`, so a service can load them
 from its configuration. Set key sources, stores, `Client` and `Now` in code.
 
+Credential caches limit simultaneous backend loads to 32 per verifier. Negative entries have a separate capacity of one eighth of the positive cache, with at least one slot when caching is enabled.
+
 ## Sign tokens
 
 <p align="center">
@@ -405,8 +407,7 @@ mux.Handle("/orders", m.HTTP(orders))
 
 `Allow` entries are `uri:`, `dns:`, `email:` or `cn:` followed by a
 `path.Match` pattern, or a `spiffe://` pattern for a URI SAN; `*` does not
-match `/`. The subject is the certificate's SPIFFE ID, else its first URI, DNS
-name or email SAN, else its common name; `Scopes` grants scopes per entry.
+match `/`. The subject is the first allowed identity in SPIFFE, URI, DNS, email and common name order. `Scopes` grants scopes per entry.
 A request without a verified certificate gets 401, and one whose certificate
 matches no entry 403. For gRPC, pass the `tls.ConnectionState` from
 `credentials.TLSInfo` to `AuthenticateTLS`.
@@ -522,6 +523,8 @@ Keys are 32 random bytes in base64, as `safe.GenerateKey` or `openssl rand
 -base64 32` makes them, separated by whitespace, each optionally named
 `id:`. Rotate by putting a new key first, sealing stale values again, then
 dropping the old key. `NewKeyring(keys ...safe.Key)` takes them in code.
+
+`SealStringStrict` and `OpenStringStrict` authenticate even empty plaintext. The strict reader rejects an empty ciphertext.
 
 `SealString` writes `seal1:<key ID>:<base64url of nonce, ciphertext and
 tag>`, for a text column; the empty string seals to the empty string. `Seal`

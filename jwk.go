@@ -91,11 +91,12 @@ func publicJWK(alg string, public crypto.PublicKey) (jwk, error) {
 			return j, nil
 		}
 	case "ES256":
-		if k, ok := public.(*ecdsa.PublicKey); ok && k != nil && k.Curve == elliptic.P256() &&
-			k.X != nil && k.Y != nil && k.Curve.IsOnCurve(k.X, k.Y) {
-			j.KTY, j.Crv = "EC", "P-256"
-			j.X, j.Y = encode(k.X.FillBytes(make([]byte, 32))), encode(k.Y.FillBytes(make([]byte, 32)))
-			return j, nil
+		if k, ok := public.(*ecdsa.PublicKey); ok && k != nil && k.Curve == elliptic.P256() {
+			if point, err := publicPoint(k); err == nil {
+				j.KTY, j.Crv = "EC", "P-256"
+				j.X, j.Y = encode(point[1:33]), encode(point[33:])
+				return j, nil
+			}
 		}
 	case "EdDSA":
 		if k, ok := public.(ed25519.PublicKey); ok && len(k) == ed25519.PublicKeySize {
@@ -120,4 +121,14 @@ func (j jwk) thumbprint() string {
 	data, _ := jsonv2.Marshal(fields)
 	hash := sha256.Sum256(data)
 	return base64.RawURLEncoding.EncodeToString(hash[:])
+}
+
+// Bytes in Go 1.27 panics for an incomplete public key with nil coordinates.
+func publicPoint(k *ecdsa.PublicKey) (point []byte, err error) {
+	defer func() {
+		if recover() != nil {
+			err = errors.New("seal: incomplete public key")
+		}
+	}()
+	return k.Bytes()
 }

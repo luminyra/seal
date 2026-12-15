@@ -206,6 +206,11 @@ func (k *Keyring) SealString(plain, ad string) string {
 	if plain == "" {
 		return ""
 	}
+	return k.SealStringStrict(plain, ad)
+}
+
+// SealStringStrict always requires authenticated text, even for empty plaintext.
+func (k *Keyring) SealStringStrict(plain, ad string) string {
 	key := k.keys[0]
 	return k.scheme + ":" + key.id + ":" + base64.RawURLEncoding.EncodeToString(key.aead.Seal(nil, nil, []byte(plain), []byte(ad)))
 }
@@ -216,6 +221,11 @@ func (k *Keyring) OpenString(sealed, ad string) (string, error) {
 	if sealed == "" {
 		return "", nil
 	}
+	return k.OpenStringStrict(sealed, ad)
+}
+
+// OpenStringStrict always requires authenticated text, even for empty plaintext.
+func (k *Keyring) OpenStringStrict(sealed, ad string) (string, error) {
 	key, data, ok := k.parse(sealed)
 	if !ok {
 		return "", ErrOpen

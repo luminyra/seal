@@ -101,6 +101,7 @@ func TestMTLSIdentify(t *testing.T) {
 		err     error
 	}{
 		{"spiffe", ca.issue(t, "orders", "https://partners.example/acme", "spiffe://prod.example/ns/shop/sa/orders", "orders.internal"), "spiffe://prod.example/ns/shop/sa/orders", "orders:read,orders:write", nil},
+		{"unmatched SPIFFE", ca.issue(t, "x", "spiffe://dev.example/untrusted", "api.billing.internal"), "api.billing.internal", "billing:read", nil},
 		{"dns", ca.issue(t, "billing", "api.billing.internal"), "api.billing.internal", "billing:read", nil},
 		{"cn", ca.issue(t, "legacy"), "legacy", "", nil},
 		{"email", ca.issue(t, "", "ops@example.com"), "ops@example.com", "", nil},

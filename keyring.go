@@ -370,7 +370,11 @@ func (r *KeyRing) Key(_ context.Context, kid, alg string) (any, error) {
 	case *rsa.PublicKey:
 		return &rsa.PublicKey{N: new(big.Int).Set(key.N), E: key.E}, nil
 	case *ecdsa.PublicKey:
-		return &ecdsa.PublicKey{Curve: key.Curve, X: new(big.Int).Set(key.X), Y: new(big.Int).Set(key.Y)}, nil
+		point, err := publicPoint(key)
+		if err != nil {
+			return nil, err
+		}
+		return ecdsa.ParseUncompressedPublicKey(key.Curve, point)
 	case ed25519.PublicKey:
 		return slices.Clone(key), nil
 	default: // HS256

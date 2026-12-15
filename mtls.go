@@ -3,12 +3,12 @@ package seal
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
+
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
+
 	"path"
 	"slices"
 	"strings"
@@ -88,8 +88,8 @@ func NewMTLS(cfg MTLSConfig) (*MTLS, error) {
 }
 
 // Identify returns the claims of the verified client certificate in state,
-// the leaf of its first verified chain. Subject is its first SPIFFE ID,
-// otherwise its first URI, DNS name or email address, otherwise its subject
+// the leaf of its first verified chain. Subject is its first allowed SPIFFE ID,
+// otherwise its first allowed URI, DNS name or email address, otherwise its allowed
 // common name. Issuer is the issuer distinguished name, ID the serial
 // number in hexadecimal, NotBefore and ExpiresAt the validity of the
 // certificate and Scopes those of the Allow entries it matches. Raw is nil.
@@ -103,28 +103,44 @@ func (m *MTLS) Identify(state *tls.ConnectionState) (*Claims, error) {
 		return nil, ErrUnauthenticated
 	}
 	leaf := state.VerifiedChains[0][0]
-	var uris []string
-	for _, u := range leaf.URIs {
-		uris = append(uris, u.String())
-	}
 	var subject string
-	if i := slices.IndexFunc(leaf.URIs, func(u *url.URL) bool { return strings.EqualFold(u.Scheme, "spiffe") }); i >= 0 {
-		subject = uris[i]
-	} else {
-		subject = firstNonEmpty(uris, leaf.DNSNames, leaf.EmailAddresses, []string{leaf.Subject.CommonName})
-	}
-	if subject == "" {
-		return nil, ErrUnauthenticated
-	}
 	var scopes []string
-	matched := false
-	for _, p := range m.allow {
-		if p.matches(leaf, uris) {
-			matched = true
-			scopes = append(scopes, p.scopes...)
+	hasName := false
+	consider := func(kind, name string) {
+		if name == "" {
+			return
+		}
+		hasName = true
+		for _, p := range m.allow {
+			if p.kind != kind {
+				continue
+			}
+			if ok, _ := path.Match(p.pattern, name); ok {
+				if subject == "" {
+					subject = name
+				}
+				scopes = append(scopes, p.scopes...)
+			}
 		}
 	}
-	if !matched {
+	for _, spiffe := range []bool{true, false} {
+		for _, u := range leaf.URIs {
+			if strings.EqualFold(u.Scheme, "spiffe") == spiffe {
+				consider("uri", u.String())
+			}
+		}
+	}
+	for _, name := range leaf.DNSNames {
+		consider("dns", name)
+	}
+	for _, name := range leaf.EmailAddresses {
+		consider("email", name)
+	}
+	consider("cn", leaf.Subject.CommonName)
+	if !hasName {
+		return nil, ErrUnauthenticated
+	}
+	if subject == "" {
 		return nil, fmt.Errorf("%w: client certificate not allowed", ErrForbidden)
 	}
 	slices.Sort(scopes)
@@ -132,35 +148,6 @@ func (m *MTLS) Identify(state *tls.ConnectionState) (*Claims, error) {
 		Subject: subject, Issuer: leaf.Issuer.String(), ID: leaf.SerialNumber.Text(16),
 		NotBefore: leaf.NotBefore, ExpiresAt: leaf.NotAfter, Scopes: slices.Compact(scopes),
 	}, nil
-}
-
-func firstNonEmpty(lists ...[]string) string {
-	for _, list := range lists {
-		for _, s := range list {
-			if s != "" {
-				return s
-			}
-		}
-	}
-	return ""
-}
-
-func (p mtlsPattern) matches(leaf *x509.Certificate, uris []string) bool {
-	var names []string
-	switch p.kind {
-	case "uri":
-		names = uris
-	case "dns":
-		names = leaf.DNSNames
-	case "email":
-		names = leaf.EmailAddresses
-	default:
-		names = []string{leaf.Subject.CommonName}
-	}
-	return slices.ContainsFunc(names, func(name string) bool {
-		ok, _ := path.Match(p.pattern, name)
-		return ok && name != ""
-	})
 }
 
 // AuthenticateTLS returns a context carrying the claims of the client

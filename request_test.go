@@ -148,3 +148,48 @@ func TestCacheWaiterCancelledAfterLoad(t *testing.T) {
 		t.Fatal(v, err)
 	}
 }
+
+func TestBoundedCredentialLookups(t *testing.T) {
+	var active, peak atomic.Int32
+	release := make(chan struct{})
+	c := newCache(4, time.Second, time.Now, func(ctx context.Context, key int) (*int, time.Duration, error) {
+		n := active.Add(1)
+		defer active.Add(-1)
+		for old := peak.Load(); n > old && !peak.CompareAndSwap(old, n); old = peak.Load() {
+		}
+		<-release
+		return &key, time.Minute, nil
+	})
+	done := make(chan struct{}, 64)
+	for i := range 64 {
+		go func() { c.get(t.Context(), i); done <- struct{}{} }()
+	}
+	waitFor(t, func() bool { return active.Load() >= 32 })
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	for range 64 {
+		<-done
+	}
+	if peak.Load() > 32 {
+		t.Fatal(peak.Load())
+	}
+}
+
+func TestNegativesCannotEvictCredentials(t *testing.T) {
+	loads := 0
+	c := newCache(1, time.Second, time.Now, func(ctx context.Context, key int) (*int, time.Duration, error) {
+		if key != 1 {
+			return nil, time.Minute, nil
+		}
+		loads++
+		return &key, time.Minute, nil
+	})
+	for _, k := range []int{1, 2, 3, 4, 1} {
+		if _, err := c.get(t.Context(), k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if loads != 1 {
+		t.Fatalf("credential fetched %d times", loads)
+	}
+}

@@ -482,3 +482,9 @@ func TestZeroKeyRing(t *testing.T) {
 		t.Fatal("NewSigner accepted a zero ring")
 	}
 }
+
+func TestIncompleteCurvePoint(t *testing.T) {
+	if _, err := publicJWK("ES256", &ecdsa.PublicKey{Curve: elliptic.P256()}); err == nil {
+		t.Fatal("missing coordinates accepted")
+	}
+}
