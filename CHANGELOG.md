@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-15
+
+Released as `v0.5.0`.
+
 - mTLS now uses the first allowed identity as the subject in SPIFFE, URI, DNS, email and common name order. Review subject-based policies before upgrading. MaxConcurrentLoads defaults to 32 per credential verifier.
 
 - Bound credential loads, isolate negative entries, select an allowed mTLS identity, use uncompressed ES256 points and add strict authenticated strings.
