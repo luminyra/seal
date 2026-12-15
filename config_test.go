@@ -37,7 +37,7 @@ func TestConfigValidate(t *testing.T) {
 	}{
 		{VerifierConfig{Issuer: "i", Audience: []string{"a"}}, nil},
 		{VerifierConfig{}, []string{"issuer", "audience"}},
-		{VerifierConfig{Issuer: "i", Audience: []string{"a", ""}, Algorithms: []string{"none"}, Leeway: -1}, []string{"audience", "algorithms", "leeway"}},
+		{VerifierConfig{Issuer: "i", Audience: []string{"a", ""}, Algorithms: []string{"none"}, Leeway: -1, Types: []string{"at+jwt", ""}}, []string{"audience", "algorithms", "leeway", "types"}},
 		{JWKSConfig{MaxStale: -1}, nil},
 		{JWKSConfig{TTL: -1, MinRefresh: -1}, []string{"ttl", "min_refresh"}},
 		{ClientConfig{TokenURL: "https://id.example/token", ClientID: "c", ClientSecret: "s", Scopes: []string{"a"}}, nil},

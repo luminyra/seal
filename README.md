@@ -4,6 +4,8 @@
 
 Issue and verify compact signed JWTs in Go 1.27 services, and authenticate
 API keys, signed requests, opaque tokens and client certificates the same way.
+Pass a gateway's verified identity to the services behind it, and seal
+secrets at rest.
 
 <p align="center">
   <img src="https://images.luminyra.dev/luminyra/github/seal/cover-v4.webp" alt="A checkmark in a wax seal marks a signed letter." width="640">
@@ -51,6 +53,28 @@ must use HTTPS, unless its host is a loopback address or `AllowHTTP` is set,
 and redirects must too. Symmetric (`oct`) keys in a fetched set are ignored.
 `StaticKeys` accepts locally managed public keys; `NewVerifier` rejects a
 value of an unsupported type or size.
+
+An issuer that signs several kinds of JWT with the same keys, such as access
+tokens and OpenID Connect ID tokens, tells them apart by the JOSE `typ`
+header. Set `Types` to accept only the kinds you expect; RFC 8725 asks
+verifiers to do so. `seal.AccessTokenType` is `at+jwt`, the type of RFC 9068
+access tokens, which ward issues:
+
+```go
+v, err := seal.NewVerifier(seal.VerifierConfig{
+    Issuer: "https://ward.example", Audience: []string{"chat"},
+    Keys:  seal.OIDC("https://ward.example", seal.JWKSConfig{}),
+    Types: []string{seal.AccessTokenType},
+})
+```
+
+With `Types` set, a token without `typ` or with another value is rejected
+(`ErrUnauthenticated`), so an ID token is never taken for an access token.
+Values compare case-insensitively, and an `application/` prefix is ignored,
+so `at+jwt` also matches `application/at+jwt`. Without `Types`, as before,
+any `typ` is accepted. It works with every key source, `StaticKeys`, `JWKS`,
+`OIDC` and a `KeyRing`, and reads `AUTH_TYPES` through conf. Issue such
+tokens with `SignerConfig{Type: seal.AccessTokenType}`.
 
 `VerifierConfig`, `JWKSConfig`, `ClientConfig`, `APIKeyConfig`, `HMACConfig`,
 `IntrospectionConfig` and `MTLSConfig` carry tags for
@@ -386,6 +410,132 @@ name or email SAN, else its common name; `Scopes` grants scopes per entry.
 A request without a verified certificate gets 401, and one whose certificate
 matches no entry 403. For gRPC, pass the `tls.ConnectionState` from
 `credentials.TLSInfo` to `AuthenticateTLS`.
+
+## Trust the gateway
+
+A gateway that has authenticated a caller tells the services behind it who
+the caller is, so they need not verify the token again. Package
+[`seal/pass`](pass) defines that contract: an `Identity`, the headers that
+carry it, and an HMAC-SHA256 signature with a secret the gateway shares with
+the services, so a service trusts the headers only from the gateway.
+
+```go
+type Identity struct {
+    Issuer, Subject, App, Session, Device, Platform string
+    Roles                                           []string
+    Org                                             string
+    OrgRoles, Scopes                                []string
+    AuthMethod, ClientIP                            string
+}
+```
+
+| Field | Header | From a JWT (`FromClaims`) |
+| --- | --- | --- |
+| `Issuer` | `Identity-Issuer` | `iss` |
+| `Subject` | `Identity-Subject` | `sub` |
+| `App` | `Identity-App` | the first `aud` |
+| `Session` | `Identity-Session` | `sid` |
+| `Device` | `Identity-Device` | `device_id`, else `sid` |
+| `Platform` | `Identity-Platform` | `platform` |
+| `Roles` | `Identity-Roles` | `roles` |
+| `Org` | `Identity-Org` | `org_id`, else `tid` |
+| `OrgRoles` | `Identity-Org-Roles` | `org_roles` |
+| `Scopes` | `Identity-Scopes` | `scope` and `scp` |
+| `AuthMethod` | `Identity-Auth-Method` | `jwt` |
+| `ClientIP` | `Identity-Client-Ip` | set by the gateway |
+| | `Identity-Signature` | `t=<Unix seconds>,v1=<signature>` |
+
+Lists travel as items separated by one space, and an empty field is not
+sent. `roles` and `org_roles` may each be an array of strings or a
+space-separated string. The gateway writes them; `Signer.Write` first deletes
+every inbound header that starts with `Identity-`, known or not, so a caller
+cannot pose as anyone:
+
+```go
+signer, err := pass.NewSigner(pass.SignerConfig{Secret: secret}) // 32 bytes or more
+// for each request, after a seal authenticator succeeded:
+claims, _ := seal.FromContext(ctx)
+id, err := pass.FromClaims(claims)
+if err != nil {
+    return err
+}
+id.ClientIP = clientIP
+err = signer.Write(pass.HeaderCarrier(outbound.Header), id)
+```
+
+Call `pass.Strip` on requests that a gateway forwards without an identity.
+`Write` fails with `pass.ErrInvalid`, writing nothing, when a value has a
+control character or surrounding whitespace, or a list item is empty or has
+a space.
+
+The service checks them with a `Verifier`. Its `HTTP` middleware answers 401
+to a request without a valid signature, and passes on a context holding the
+`Identity`, for `pass.FromContext`, and its `seal.Claims`, so
+`seal.FromContext`, `seal.RequireScopes` and `seal.LogAttrs` work as behind a
+JWT verifier:
+
+```go
+v, err := pass.NewVerifier(pass.VerifierConfig{Secrets: [][]byte{secret}})
+if err != nil {
+    return err
+}
+mux.Handle("/rooms", v.HTTP(rooms))
+```
+
+The same headers travel in messages: `pass.MapCarrier(msg.Headers)` adapts a
+`map[string]string` such as `dove.Message.Headers`, with names compared
+case-insensitively, and `v.Read(carrier)` returns the identity.
+
+The signature is the unpadded base64url HMAC-SHA256 of these lines joined by
+line feeds: `SEAL-IDENTITY-V1`, the Unix time in seconds, then the value of
+each identity header in the order of the table, an empty line for an absent
+one. `Read` compares it in constant time with the signature under each of
+`Secrets`, so rotating is adding the new secret to the services, then
+signing with it at the gateway, then removing the old one. It rejects a
+signature more than `Skew` (default one minute) from its clock and a header
+sent twice. A signature is not bound to one request, so a copy works for
+`Skew`: keep gateway-to-service traffic on a private network. Where that
+network already admits nothing but the gateway, `pass.Write` and `pass.Read`
+carry the headers unsigned.
+
+## Seal secrets at rest
+
+Package [`seal/safe`](safe) encrypts secrets that a service must read back,
+such as authenticator app seeds or upstream API keys, so that a copy of the
+database alone does not give them away. A `Keyring` seals with AES-256-GCM
+under its first key and opens with any of its keys, and associated data
+binds each value to its owner:
+
+```go
+keys, err := safe.ParseKeyring(cfg.EncryptionKeys) // "2:<base64> 1:<base64>"
+if err != nil {
+    return err
+}
+sealed := keys.SealString(apiKey, providerID)
+apiKey, err = keys.OpenString(sealed, providerID) // safe.ErrOpen for another owner
+if keys.StaleString(sealed) {
+    // sealed under an older key or not at all: seal it again
+}
+```
+
+Keys are 32 random bytes in base64, as `safe.GenerateKey` or `openssl rand
+-base64 32` makes them, separated by whitespace, each optionally named
+`id:`. Rotate by putting a new key first, sealing stale values again, then
+dropping the old key. `NewKeyring(keys ...safe.Key)` takes them in code.
+
+`SealString` writes `seal1:<key ID>:<base64url of nonce, ciphertext and
+tag>`, for a text column; the empty string seals to the empty string. `Seal`
+writes bytes, for a binary column: the first four bytes of the key's SHA-256,
+the 12-byte nonce, the ciphertext and the 16-byte tag. An unnamed key's ID in
+the text form is those four bytes in hexadecimal. Both forms take a random
+nonce per value, and `Stale` and `StaleString` tell which values the first
+key did not seal.
+
+The formats are those of ward's `secretbox` and weir's `internal/secret`, so
+both can switch without migrating their data. ward's value is the binary
+form, and its key list parses unchanged with `ParseKeyring`. weir's
+`wenc1:<id>:...` is the text form under another label:
+`keys.WithScheme("wenc1")` writes it and opens both labels.
 
 ## Performance
 

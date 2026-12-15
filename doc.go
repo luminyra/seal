@@ -15,4 +15,9 @@
 //
 // Forward supplies the bearer token from an authenticated request. For
 // background calls, use a ClientCredentials source as its fallback.
+//
+// Package github.com/luminyra/seal/pass carries a verified identity from a
+// gateway to the services behind it in signed headers, and package
+// github.com/luminyra/seal/safe seals secrets at rest with a rotating
+// AES-256-GCM keyring.
 package seal

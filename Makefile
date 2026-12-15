@@ -5,6 +5,8 @@ GO    ?= go
 BENCH ?= .
 COUNT ?= 6
 COVER_MIN ?= 95
+# The library packages whose coverage cover checks.
+LIBRARY = .,./pass,./safe
 
 .DEFAULT_GOAL := help
 .PHONY: help fmt fmt-check tidy vet fix test race cover bench check clean
@@ -39,9 +41,9 @@ race: ## Run the tests with the race detector, in random order
 	$(GO) test -race -count=1 -shuffle=on ./...
 
 cover: ## Run shuffled race tests and check library coverage against COVER_MIN percent
-	$(GO) test -race -count=1 -shuffle=on -coverpkg=. -coverprofile=coverage.out ./...
+	$(GO) test -race -count=1 -shuffle=on -coverpkg=$(LIBRARY) -coverprofile=coverage.out ./...
 	@total=$$($(GO) tool cover -func=coverage.out | awk '/^total:/ { sub(/%/, "", $$NF); print $$NF }'); \
-	echo "coverage: $$total% of the library package (minimum $(COVER_MIN)%)"; \
+	echo "coverage: $$total% of the library packages (minimum $(COVER_MIN)%)"; \
 	awk -v total="$$total" -v min="$(COVER_MIN)" 'BEGIN { exit !(total >= min) }' || { echo "coverage is below $(COVER_MIN)%"; exit 1; }
 
 bench: ## Run benchmarks (BENCH=regexp, COUNT=runs) and save them to bench.txt

@@ -27,7 +27,7 @@ type SignerConfig struct {
 	TTL time.Duration
 	// MaxTTL bounds Token.TTL. Zero selects 24 hours.
 	MaxTTL time.Duration
-	// Type is the typ header. Empty selects "JWT". Use "at+jwt" for RFC 9068
+	// Type is the typ header. Empty selects "JWT". Use AccessTokenType for RFC 9068
 	// access tokens.
 	Type string
 	// Now supplies the issue time. Nil uses time.Now.

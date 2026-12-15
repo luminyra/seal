@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- `VerifierConfig.Types` lists the accepted JOSE `typ` headers. When set, a token without `typ` or with another value is rejected, so an ID token from the same issuer is not taken for an access token (RFC 8725, section 3.11). Values compare case-insensitively and ignore an `application/` prefix. It applies to every key source, including `OIDC`, and reads `AUTH_TYPES` through conf. Without it any `typ` is accepted, as before.
+- `AccessTokenType` (`at+jwt`), the typ of RFC 9068 access tokens, for `SignerConfig.Type` and `VerifierConfig.Types`.
+- Package `pass`: a gateway-to-service identity contract. `Identity` (issuer, subject, app, session, device, platform, roles, org, org roles, scopes, auth method, client IP) travels in `Identity-*` headers. `Strip`, `Write` and `Read` handle them unsigned; `Signer.Write` adds an HMAC-SHA256 `Identity-Signature` with a timestamp, and `Verifier.Read` checks it in constant time against several secrets for rotation, within a clock skew. `Verifier` implements `seal.RequestAuthenticator` and has `HTTP`, putting the identity and matching `seal.Claims` in the context. `FromClaims` builds an identity from verified JWT claims (`sid`, `device_id`, `platform`, `roles`, `org_id`, `org_roles`), and `HeaderCarrier` and `MapCarrier` adapt `http.Header` and message headers.
+- Package `safe`: an AES-256-GCM `Keyring` for secrets at rest, sealing with its first key and opening with any, with associated data, `Stale` checks, a binary form (`Seal`, `Open`) compatible with ward's secretbox and a text form (`SealString`, `OpenString`) compatible with weir's `internal/secret` through `WithScheme("wenc1")`. `ParseKeyring`, `ParseKey` and `GenerateKey` read and make keys.
+
 ## [0.3.0] - 2026-12-14
 
 Released as `v0.3.0`.

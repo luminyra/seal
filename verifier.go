@@ -136,6 +136,26 @@ type VerifierConfig struct {
 	// empty one. By default they are rejected, so Claims.Subject always
 	// identifies the caller.
 	AllowEmptySubject bool `yaml:"allow_empty_subject" json:"allow_empty_subject" env:"ALLOW_EMPTY_SUBJECT" usage:"accept tokens without a subject"`
+	// Types lists the accepted values of the JOSE typ header, such as
+	// AccessTokenType. When it is set, a token without typ or with another
+	// value is rejected, so that an ID token or a token of another kind from
+	// the same issuer is not taken for an access token (RFC 8725, section
+	// 3.11). Values compare case-insensitively, and an "application/" prefix
+	// is ignored on either side, so "at+jwt" matches "application/at+jwt".
+	// Empty accepts any typ, or none.
+	Types []string `yaml:"types" json:"types" env:"TYPES" usage:"accepted typ headers, such as at+jwt; empty accepts any"`
+}
+
+// AccessTokenType is the typ header of an RFC 9068 access token. Set it as
+// SignerConfig.Type to issue access tokens, and list it in
+// VerifierConfig.Types to accept nothing else.
+const AccessTokenType = "at+jwt"
+
+// mediaType normalizes a typ value for comparison: lower case, without an
+// "application/" prefix (RFC 7515, section 4.1.9).
+func mediaType(typ string) string {
+	typ = strings.ToLower(typ)
+	return strings.TrimPrefix(typ, "application/")
 }
 
 // Validate reports each invalid setting named by its key, such as issuer,
@@ -161,6 +181,9 @@ func (cfg VerifierConfig) Validate() error {
 	}
 	if cfg.Leeway < 0 {
 		errs = append(errs, fieldError{"leeway", errNegative})
+	}
+	if slices.ContainsFunc(cfg.Types, func(typ string) bool { return mediaType(typ) == "" }) {
+		errs = append(errs, fieldError{"types", errors.New("must not contain an empty value")})
 	}
 	return errors.Join(errs...)
 }
@@ -202,11 +225,17 @@ func NewVerifier(cfg VerifierConfig) (*Verifier, error) {
 	}
 	cfg.Audience = slices.Clone(cfg.Audience)
 	cfg.Algorithms = slices.Clone(cfg.Algorithms)
+	types := make([]string, len(cfg.Types))
+	for i, typ := range cfg.Types {
+		types[i] = mediaType(typ)
+	}
+	cfg.Types = types
 	return &Verifier{cfg: cfg}, nil
 }
 
 // Verify verifies the compact JWS signature, issuer, audience, subject,
-// expiration, and optional not-before and issued-at claims.
+// expiration, and optional not-before and issued-at claims, and the typ
+// header when VerifierConfig.Types is set.
 //
 // An invalid token returns ErrUnauthenticated itself. When the key source
 // fails instead, for example because the JWKS endpoint is unavailable, the
@@ -228,6 +257,7 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*Claims, error) {
 	var header struct {
 		Alg  string          `json:"alg"`
 		KID  string          `json:"kid"`
+		Typ  json.RawMessage `json:"typ"`
 		Crit json.RawMessage `json:"crit"`
 		B64  json.RawMessage `json:"b64"`
 	}
@@ -237,6 +267,12 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*Claims, error) {
 	}
 	if !slices.Contains(v.cfg.Algorithms, header.Alg) {
 		return reject("disallowed signing algorithm")
+	}
+	if len(v.cfg.Types) > 0 {
+		var typ string
+		if header.Typ == nil || jsonv2.Unmarshal(header.Typ, &typ) != nil || !slices.Contains(v.cfg.Types, mediaType(typ)) {
+			return reject("unexpected token type")
+		}
 	}
 	key, err := v.cfg.Keys.Key(ctx, header.KID, header.Alg)
 	if err != nil && !errors.Is(err, ErrUnauthenticated) {
