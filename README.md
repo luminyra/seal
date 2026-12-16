@@ -179,6 +179,60 @@ token is cached, and then share one request.
 Pass `seal.LogAttrs` to `obs.NewHandler` to include `user.id` and, when present,
 `tenant.id` in log records.
 
+## Identify services
+
+Package `workload` gives each service of a platform one identity, the
+SPIFFE ID `spiffe://<trust domain>/<service>`, and two ways to prove it:
+
+- a certificate from the platform's authority, with that ID as URI and the
+  service name as DNS name, for mutual TLS;
+- a ward service token, an access token that ward issues the service by the
+  client credentials grant, with that ID as subject and the service called
+  as audience. It travels in `Service-Authorization` (gRPC metadata
+  `service-authorization`), so the `Authorization` of the user a call acts
+  for passes beside it, and it proves the caller where TLS ends before the
+  service, such as at a proxy.
+
+Each service reads an `[identity]` section:
+
+```toml
+[identity]
+enabled = true
+trust_domain = "luminyra.internal"
+cert_file = "/certs/bell.pem"
+key_file = "/certs/bell-key.pem"
+ca_file = "/certs/ca.pem"
+client_certs = "require"   # or "optional" for a listener that browsers reach too
+callers = []               # services that may call this one; empty for all
+
+[identity.tokens]
+issuer = "https://auth.example"
+service = "ward"           # reach ward itself with mutual TLS
+token_url = "https://ward:8080/oauth2/token"
+jwks_url = "https://ward:8080/.well-known/jwks.json"
+client_secret = "..."      # the service's secret in ward; omit to accept tokens only
+```
+
+```go
+id, err := workload.New(cfg.Identity, "bell", logger) // nil when disabled
+server.TLSConfig = id.ServerTLS()                     // or credentials.NewTLS for gRPC
+handler = id.HTTP(handler)                            // learns the caller
+
+client := id.HTTPClient("ward") // verifies that the server is ward
+client.Transport = id.Transport(client.Transport, "ward")
+```
+
+A server finds the caller with `id.HTTP` or `id.Authenticate`, which take
+the verified client certificate and the service token alike, and reads it
+with `workload.CallerOf`. `workload.Require(ctx, "coffer", "atoll")` admits
+those services only. A certificate and a token that name different services,
+or a token that fails verification, are refused; `callers` applies to both.
+For gRPC, pass `id.Credentials(audience)` to `grpc.WithPerRPCCredentials` and
+`id.ClientTLS(service)` to `credentials.NewTLS`; `mw.Workload` in trans/rpc
+authenticates on the server. Run `id.Run` to pick up renewed certificates.
+Every method of a nil `*workload.Identity` serves and calls in plain text, so
+a disabled section needs no branches.
+
 ## Publish keys and rotate
 
 Mount `ring.Handler(0)` at your JWKS URL to serve public keys with a five-minute

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-16
+
+Released as `v0.8.0`.
+
+### Added
+
+- Package `workload`: one identity per service, `spiffe://<trust domain>/<service>`, proven by a certificate for mutual TLS (with hot reload through mint) or by a ward service token in `Service-Authorization`. `Identity` gives server and client TLS configurations, HTTP clients that verify the service called, service tokens for HTTP and gRPC, and `Authenticate`/`HTTP`/`CallerOf`/`Require` to learn and check the calling service.
+- `ClientConfig.Audience` sends the `audience` parameter of the client credentials grant.
+
 ## [0.7.0] - 2026-12-16
 
 Released as `v0.7.0`.

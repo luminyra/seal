@@ -54,6 +54,7 @@ func TestClientCredentialsConfig(t *testing.T) {
 		func(c *ClientConfig) { c.TokenURL = "ftp://127.0.0.1/token"; c.AllowHTTP = true },
 		func(c *ClientConfig) { c.ClientID = "" },
 		func(c *ClientConfig) { c.ClientSecret = "" },
+		func(c *ClientConfig) { c.Audience = "two words" },
 		func(c *ClientConfig) { c.Scopes = []string{""} },
 		func(c *ClientConfig) { c.Scopes = []string{"two scopes"} },
 		func(c *ClientConfig) { c.Scopes = []string{"two\u00a0scopes"} },
@@ -68,11 +69,12 @@ func TestClientCredentialsConfig(t *testing.T) {
 
 func TestClientCredentialsRequest(t *testing.T) {
 	for _, tc := range []struct {
-		name, scope string
-		scopes      []string
+		name, scope, audience string
+		scopes                []string
 	}{
 		{name: "all"},
 		{name: "selected", scope: "orders.read orders.write", scopes: []string{"orders.read", "orders.write"}},
+		{name: "audience", audience: "orders"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const expected = "test-request-credential"
@@ -86,14 +88,15 @@ func TestClientCredentialsRequest(t *testing.T) {
 					t.Error("invalid form-encoded Basic credentials")
 				}
 				if err := r.ParseForm(); err != nil || r.PostForm.Get("grant_type") != "client_credentials" ||
-					r.PostForm.Get("scope") != tc.scope || r.PostForm.Has("scope") != (tc.scope != "") {
+					r.PostForm.Get("scope") != tc.scope || r.PostForm.Has("scope") != (tc.scope != "") ||
+					r.PostForm.Get("audience") != tc.audience || r.PostForm.Has("audience") != (tc.audience != "") {
 					t.Error("invalid grant form")
 				}
 				writeTestToken(w, expected, 900)
 			}))
 			defer server.Close()
 			cfg := credentialsConfig(server.URL + "/token")
-			cfg.Scopes, cfg.Client = tc.scopes, server.Client()
+			cfg.Scopes, cfg.Audience, cfg.Client = tc.scopes, tc.audience, server.Client()
 			if token, err := credentials(t, cfg).Token(t.Context()); err != nil || token != expected {
 				t.Fatal("failed to retrieve a properly requested token")
 			}

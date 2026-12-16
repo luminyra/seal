@@ -32,6 +32,9 @@ type ClientConfig struct {
 	ClientID string `toml:"client_id" json:"client_id" env:"CLIENT_ID" required:"true" usage:"OAuth 2.0 client ID"`
 	// ClientSecret authenticates the client with HTTP Basic.
 	ClientSecret string `toml:"client_secret" json:"client_secret" env:"CLIENT_SECRET" required:"true" secret:"true" usage:"OAuth 2.0 client secret"`
+	// Audience names the service the token is for, sent as the audience
+	// parameter. Empty leaves the audience to the server.
+	Audience string `toml:"audience" json:"audience" env:"AUDIENCE" usage:"service the token is for; empty for the server's default"`
 	// Scopes requests a subset of the client's scopes. Empty requests all.
 	Scopes []string `toml:"scopes" json:"scopes" env:"SCOPES" usage:"scopes to request; empty for all"`
 	// AllowHTTP permits a plain http TokenURL, such as inside a service mesh
@@ -61,6 +64,9 @@ func (cfg ClientConfig) Validate() error {
 	if cfg.ClientSecret == "" {
 		errs = append(errs, fieldError{"client_secret", errRequired})
 	}
+	if strings.ContainsFunc(cfg.Audience, unicode.IsSpace) {
+		errs = append(errs, fieldError{"audience", errors.New("must contain no whitespace")})
+	}
 	for _, scope := range cfg.Scopes {
 		if scope == "" || strings.ContainsFunc(scope, unicode.IsSpace) {
 			errs = append(errs, fieldError{"scopes", errors.New("each scope must be non-empty and contain no whitespace")})
@@ -89,6 +95,9 @@ func ClientCredentials(cfg ClientConfig) (TokenSource, error) {
 	}
 	endpoint, _ := url.Parse(cfg.TokenURL)
 	form := url.Values{"grant_type": {"client_credentials"}}
+	if cfg.Audience != "" {
+		form.Set("audience", cfg.Audience)
+	}
 	if len(cfg.Scopes) != 0 {
 		form.Set("scope", strings.Join(cfg.Scopes, " "))
 	}
