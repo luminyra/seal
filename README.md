@@ -595,6 +595,27 @@ form, and its key list parses unchanged with `ParseKeyring`. weir's
 `wenc1:<id>:...` is the text form under another label:
 `keys.WithScheme("wenc1")` writes it and opens both labels.
 
+## Seal to a public key
+
+Package [`seal/box`](box) seals a message to the holder of an X25519
+private key, for a service that relays or stores secrets it must not read,
+such as an end-to-end encrypted vault: a client seals to the recipient's
+public key, the service keeps the bytes, and only the recipient opens them.
+
+```go
+sealed, err := box.SealString(recipientPublicKey, secret, "my-app vault v1", "item:"+ownerID+":"+itemID)
+plain, err := box.OpenString(privateKey, sealed, "my-app vault v1", "item:"+ownerID+":"+itemID) // box.ErrOpen otherwise
+```
+
+Each message takes a new ephemeral X25519 key; HKDF-SHA256 derives an
+AES-256-GCM key from the shared secret, with the salt `eph.public ‖
+recipient` and the info string; the output is `eph.public (32) ‖ nonce (12)
+‖ ciphertext ‖ tag (16)`, in standard base64 for the string forms. The
+associated data binds a message to what it is about. This is what CryptoKit's
+`Curve25519.KeyAgreement`, `hkdfDerivedSymmetricKey` and `AES.GCM` produce,
+so an iOS app opens what a Go service seals and the other way round. A sealed
+message does not authenticate its sender.
+
 ## Performance
 
 Apple M4, Go 1.27, `make bench`. Times are per operation.
