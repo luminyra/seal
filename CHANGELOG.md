@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-18
+
+Released as `v0.9.0`.
+
 ### Added
 
 - Package `box`: seal a message to an X25519 public key so that only the holder of the private key opens it (ephemeral X25519, HKDF-SHA256 with the salt `eph.public ‖ recipient`, AES-256-GCM with associated data; `eph.public ‖ nonce ‖ ciphertext ‖ tag`), for services that relay secrets they may not read. `Seal`, `Open`, `SealString`, `OpenString`, `GenerateKey`, `ParsePublicKey`, `ParsePrivateKey` and `DecodeBase64`; the format is CryptoKit's, and a test pins a vector.
