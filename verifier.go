@@ -5,7 +5,6 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
-	"crypto/elliptic"
 	"crypto/hmac"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -91,7 +90,7 @@ func (keys staticKeys) check() error {
 		case *rsa.PublicKey:
 			ok = k != nil && k.N != nil && k.N.BitLen() >= 2048
 		case *ecdsa.PublicKey:
-			ok = k != nil && k.Curve == elliptic.P256() && k.X != nil && k.Y != nil
+			ok = completeP256(k)
 		case ed25519.PublicKey:
 			ok = len(k) == ed25519.PublicKeySize
 		case []byte:
@@ -326,7 +325,7 @@ func validSignature(key any, alg string, input, sig []byte) bool {
 		return ok && k != nil && k.N != nil && k.N.BitLen() >= 2048 && rsa.VerifyPKCS1v15(k, crypto.SHA256, hash[:], sig) == nil
 	case "ES256":
 		k, ok := key.(*ecdsa.PublicKey)
-		return ok && k != nil && k.Curve == elliptic.P256() && k.X != nil && k.Y != nil && len(sig) == 64 &&
+		return ok && len(sig) == 64 && completeP256(k) &&
 			ecdsa.Verify(k, hash[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:]))
 	case "EdDSA":
 		k, ok := key.(ed25519.PublicKey)

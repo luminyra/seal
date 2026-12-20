@@ -205,7 +205,7 @@ func TestIntrospectorConcurrentMissesShareOneRequest(t *testing.T) {
 	go func() { _, err := in.Verify(ctx, "t"); done <- err }()
 	waitFor(t, func() bool { return s.calls.Load() == 1 })
 	cancel()
-	if err := <-done; !errors.Is(err, context.Canceled) {
+	if err := <-done; !errors.Is(err, context.Canceled) || !errors.Is(err, ErrKeysUnavailable) {
 		t.Fatal(err)
 	}
 	close(block)

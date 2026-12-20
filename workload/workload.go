@@ -21,6 +21,7 @@
 package workload
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -225,7 +226,7 @@ func New(cfg Config, service string, logger *slog.Logger) (*Identity, error) {
 		id.client.Timeout = 10 * time.Second
 	}
 	if t := cfg.Tokens; t.Issuer != "" {
-		jwks := cmpOr(t.JWKSURL, strings.TrimSuffix(t.Issuer, "/")+JWKSPath)
+		jwks := cmp.Or(t.JWKSURL, strings.TrimSuffix(t.Issuer, "/")+JWKSPath)
 		id.verifier, err = seal.NewVerifier(seal.VerifierConfig{
 			Issuer: t.Issuer, Audience: []string{service}, Types: []string{seal.AccessTokenType},
 			Keys: seal.JWKS(jwks, seal.JWKSConfig{Client: id.client, AllowHTTP: t.AllowHTTP}),
@@ -235,13 +236,6 @@ func New(cfg Config, service string, logger *slog.Logger) (*Identity, error) {
 		}
 	}
 	return id, nil
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // own returns the SPIFFE ID of the service's certificate.
@@ -354,7 +348,7 @@ func (i *Identity) ClientTLS(service string) *tls.Config {
 		RootCAs: i.roots, Certificates: i.certs, ServerName: service,
 		Base: &tls.Config{MinVersion: tls.VersionTLS12, VerifyConnection: func(cs tls.ConnectionState) error {
 			name, ok := i.peer(cs.PeerCertificates[0])
-			expected := cmpOr(service, cs.ServerName)
+			expected := cmp.Or(service, cs.ServerName)
 			if !ok || expected != "" && name != expected {
 				return fmt.Errorf("workload: the server is not service %q", expected)
 			}
@@ -392,7 +386,7 @@ func (i *Identity) Tokens(audience string) seal.TokenSource {
 		return s
 	}
 	s, err := seal.ClientCredentials(seal.ClientConfig{
-		TokenURL: cmpOr(i.tokens.TokenURL, strings.TrimSuffix(i.tokens.Issuer, "/")+TokenPath),
+		TokenURL: cmp.Or(i.tokens.TokenURL, strings.TrimSuffix(i.tokens.Issuer, "/")+TokenPath),
 		ClientID: i.name, ClientSecret: i.tokens.ClientSecret, Audience: audience,
 		AllowHTTP: i.tokens.AllowHTTP, Client: i.client,
 	})
@@ -520,10 +514,12 @@ func (i *Identity) Authenticate(ctx context.Context, state *tls.ConnectionState,
 		}
 	}
 	if authorization != "" && i.verifier != nil {
-		token, ok := strings.CutPrefix(authorization, "Bearer ")
-		if !ok {
+		// The scheme is case-insensitive (RFC 9110), as in seal.
+		scheme, token, ok := strings.Cut(authorization, " ")
+		if !ok || !strings.EqualFold(scheme, "Bearer") {
 			return ctx, seal.ErrUnauthenticated
 		}
+		token = strings.TrimLeft(token, " ")
 		claims, err := i.verifier.Verify(ctx, token)
 		if err != nil {
 			return ctx, err

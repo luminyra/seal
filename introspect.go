@@ -274,8 +274,8 @@ func (in *Introspector) claims(raw map[string]json.RawMessage) (*Claims, error) 
 		return nil, errors.New("inactive token")
 	}
 	c := Claims{Raw: raw}
-	for name, field := range map[string]*string{"iss": &c.Issuer, "sub": &c.Subject, "tid": &c.Tenant, "jti": &c.ID} {
-		if value, ok := raw[name]; ok && (string(value) == "null" || jsonv2.Unmarshal(value, field) != nil) {
+	for _, m := range identityMembers(&c) {
+		if value, ok := raw[m.name]; ok && (string(value) == "null" || jsonv2.Unmarshal(value, m.field) != nil) {
 			return nil, errors.New("invalid identity member")
 		}
 	}

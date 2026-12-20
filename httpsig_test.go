@@ -293,6 +293,39 @@ func TestMemoryNonceCache(t *testing.T) {
 	}
 }
 
+// Expired nonces leave in expiry order, without a scan of the whole cache,
+// and a nonce reused after it expired keeps its new entry.
+func TestMemoryNonceCacheExpiryOrder(t *testing.T) {
+	clk := newClock()
+	c := NewNonceCache(3).(*memoryNonces)
+	c.now = clk.Now
+	use := func(nonce string, ttl time.Duration) bool {
+		fresh, err := c.Use(t.Context(), nonce, clk.Now().Add(ttl))
+		if err != nil {
+			t.Fatal(nonce, err)
+		}
+		return fresh
+	}
+	use("short", time.Second)
+	use("long", time.Hour)
+	clk.Add(time.Second)
+	if !use("short", time.Minute) {
+		t.Fatal("expired nonce rejected")
+	}
+	use("other", time.Minute)
+	if len(c.seen) != 3 || len(c.queue) != 3 {
+		t.Fatal(len(c.seen), len(c.queue))
+	}
+	if use("short", time.Minute) {
+		t.Fatal("reused nonce accepted")
+	}
+	clk.Add(time.Minute)
+	use("next", time.Minute)
+	if len(c.seen) != 2 || len(c.queue) != 2 {
+		t.Fatal(len(c.seen), len(c.queue))
+	}
+}
+
 func TestHMACKeyStoreLookups(t *testing.T) {
 	signer := &HMACSigner{KeyID: "partner-1", Secret: []byte(hmacSecret)}
 	var calls atomic.Int32

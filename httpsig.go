@@ -2,6 +2,7 @@ package seal
 
 import (
 	"bytes"
+	"container/heap"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -301,6 +302,28 @@ type memoryNonces struct {
 	now  func() time.Time
 	mu   sync.Mutex
 	seen map[string]time.Time
+	// queue orders the nonces of seen by expiry, so Use forgets expired
+	// ones without scanning the whole cache under the lock.
+	queue nonceQueue
+}
+
+type nonceExpiry struct {
+	nonce   string
+	expires time.Time
+}
+
+// nonceQueue is a min-heap of nonces by expiry.
+type nonceQueue []nonceExpiry
+
+func (q nonceQueue) Len() int           { return len(q) }
+func (q nonceQueue) Less(i, j int) bool { return q[i].expires.Before(q[j].expires) }
+func (q nonceQueue) Swap(i, j int)      { q[i], q[j] = q[j], q[i] }
+func (q *nonceQueue) Push(x any)        { *q = append(*q, x.(nonceExpiry)) }
+func (q *nonceQueue) Pop() any {
+	old := *q
+	x := old[len(old)-1]
+	*q = old[:len(old)-1]
+	return x
 }
 
 // NewNonceCache returns an in-memory NonceCache holding at most size
@@ -321,17 +344,18 @@ func (c *memoryNonces) Use(_ context.Context, nonce string, expires time.Time) (
 	if until, found := c.seen[nonce]; found && now.Before(until) {
 		return false, nil
 	}
-	if len(c.seen) >= c.size {
-		for n, until := range c.seen {
-			if !now.Before(until) {
-				delete(c.seen, n)
-			}
-		}
-		if len(c.seen) >= c.size {
-			return false, errors.New("seal: nonce cache is full")
+	for len(c.queue) > 0 && !now.Before(c.queue[0].expires) {
+		e := heap.Pop(&c.queue).(nonceExpiry)
+		// A nonce used again after it expired has a later entry; keep it.
+		if until, found := c.seen[e.nonce]; found && until.Equal(e.expires) {
+			delete(c.seen, e.nonce)
 		}
 	}
+	if len(c.seen) >= c.size {
+		return false, errors.New("seal: nonce cache is full")
+	}
 	c.seen[nonce] = expires
+	heap.Push(&c.queue, nonceExpiry{nonce, expires})
 	return true, nil
 }
 

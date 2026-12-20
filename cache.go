@@ -69,8 +69,8 @@ func (c *cache[K, V]) get(ctx context.Context, key K) (V, error) {
 		return entry.value, nil
 	}
 	var zero V
-	if err := ctx.Err(); err != nil {
-		return zero, err
+	if ctx.Err() != nil {
+		return zero, cancelled(ctx)
 	}
 	c.mu.Lock()
 	call := c.calls[key]
@@ -83,7 +83,7 @@ func (c *cache[K, V]) get(ctx context.Context, key K) (V, error) {
 		select {
 		case c.slots <- struct{}{}:
 		case <-ctx.Done():
-			return zero, ctx.Err()
+			return zero, cancelled(ctx)
 		}
 		// Another caller may have filled this key while we waited.
 		c.mu.Lock()
@@ -106,13 +106,20 @@ func (c *cache[K, V]) get(ctx context.Context, key K) (V, error) {
 	c.mu.Unlock()
 	select {
 	case <-ctx.Done():
-		return zero, ctx.Err()
+		return zero, cancelled(ctx)
 	case <-call.done:
-		if err := ctx.Err(); err != nil {
-			return zero, err
+		if ctx.Err() != nil {
+			return zero, cancelled(ctx)
 		}
 		return call.value, call.err
 	}
+}
+
+// cancelled reports that the caller gave up waiting for a value: the
+// credentials could not be checked in time, which is not the caller's fault,
+// so the error matches ErrKeysUnavailable and the cause of ctx.
+func cancelled(ctx context.Context) error {
+	return unavailable(context.Cause(ctx))
 }
 
 func (c *cache[K, V]) fill(ctx context.Context, key K, call *cacheCall[V]) {

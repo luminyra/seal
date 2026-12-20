@@ -247,6 +247,11 @@ func TestServiceTokens(t *testing.T) {
 	if status, body, err := get(t, both, s.URL, ""); err != nil || status != 200 || body != "bell+cert+token" {
 		t.Fatal(status, body, err)
 	}
+	// The scheme is case-insensitive.
+	mine, _ := fake.signer.Sign(t.Context(), seal.Token{Subject: bell.ID(), Audience: []string{"coffer"}})
+	if status, body, err := get(t, &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}, s.URL, "bearer "+mine); err != nil || status != 200 || body != "bell+token" {
+		t.Fatal(status, body, err)
+	}
 	// A token for another audience, or garbage, is refused.
 	other, _ := fake.signer.Sign(t.Context(), seal.Token{Subject: bell.ID(), Audience: []string{"lark"}})
 	for _, header := range []string{"Bearer " + other, "Bearer junk", "Basic x"} {

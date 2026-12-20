@@ -39,15 +39,25 @@ type Claims struct {
 	Raw map[string]json.RawMessage
 }
 
+// identityMember is a string claim and the field of Claims that holds it.
+type identityMember struct {
+	name  string
+	field *string
+}
+
+// identityMembers lists the string identity claims of c. An array, unlike
+// a map literal, costs no allocation on every verification.
+func identityMembers(c *Claims) [4]identityMember {
+	return [4]identityMember{{"iss", &c.Issuer}, {"sub", &c.Subject}, {"tid", &c.Tenant}, {"jti", &c.ID}}
+}
+
 func (v *Verifier) claims(payload []byte) (*Claims, error) {
 	var c Claims
 	if err := jsonv2.Unmarshal(payload, &c.Raw); err != nil || c.Raw == nil {
 		return nil, errors.New("invalid claims object")
 	}
-	for name, field := range map[string]any{
-		"iss": &c.Issuer, "sub": &c.Subject, "tid": &c.Tenant, "jti": &c.ID,
-	} {
-		if raw, ok := c.Raw[name]; ok && (string(raw) == "null" || jsonv2.Unmarshal(raw, field) != nil) {
+	for _, m := range identityMembers(&c) {
+		if raw, ok := c.Raw[m.name]; ok && (string(raw) == "null" || jsonv2.Unmarshal(raw, m.field) != nil) {
 			return nil, errors.New("invalid identity claim")
 		}
 	}

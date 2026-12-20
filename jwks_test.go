@@ -142,8 +142,7 @@ func TestJWKSPublicKeysAndInvalidResponses(t *testing.T) {
 			t.Fatal(tc.j, k)
 		}
 	}
-	one := okp("")
-	for _, body := range []string{"{}", strings.Repeat("x", 1<<20+1), fmt.Sprintf(`{"keys":[%s,%s]}`, one, one)} {
+	for _, body := range []string{"{}", strings.Repeat("x", 1<<20+1)} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, body) }))
 		_, err := JWKS(srv.URL, JWKSConfig{}).Key(t.Context(), "", "EdDSA")
 		srv.Close()
@@ -570,5 +569,21 @@ func TestJWKSIgnoresSymmetricKeys(t *testing.T) {
 	}
 	if _, err := s.Key(t.Context(), "orders", "EdDSA"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Keys sharing an identifier are dropped; the rest of the set still works.
+func TestJWKSDropsAmbiguousKeyIDs(t *testing.T) {
+	body := fmt.Sprintf(`{"keys":[%s,%s,%s,%s,%s]}`, okp(""), okp(""), okp("dup"), okp("dup"), okp("orders"))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, body) }))
+	defer srv.Close()
+	s := JWKS(srv.URL, JWKSConfig{Client: srv.Client()})
+	if _, err := s.Key(t.Context(), "orders", "EdDSA"); err != nil {
+		t.Fatal(err)
+	}
+	for _, kid := range []string{"", "dup"} {
+		if _, err := s.Key(t.Context(), kid, "EdDSA"); err != ErrUnauthenticated {
+			t.Fatal(kid, err)
+		}
 	}
 }

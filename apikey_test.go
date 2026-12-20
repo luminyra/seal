@@ -327,3 +327,32 @@ func BenchmarkAPIKeyVerify(b *testing.B) {
 		}
 	})
 }
+
+// blockingAPIKeys holds every lookup until release is closed.
+type blockingAPIKeys struct{ release chan struct{} }
+
+func (s blockingAPIKeys) APIKey(ctx context.Context, id string) (*APIKey, error) {
+	<-s.release
+	return nil, nil
+}
+
+// A request whose context ends while the store is still answering is a
+// failure to check the key, not a bad key: 503, without a challenge.
+func TestAPIKeyTimeoutIsUnavailable(t *testing.T) {
+	key, _ := newAPIKey(t, "ordk")
+	store := blockingAPIKeys{release: make(chan struct{})}
+	defer close(store.release)
+	v := apiKeyVerifier(t, APIKeyConfig{Prefix: "ordk", Store: store, Bearer: true})
+	ctx, cancel := context.WithTimeoutCause(t.Context(), time.Millisecond, errors.New("request deadline"))
+	defer cancel()
+	if _, err := v.Verify(ctx, key); !errors.Is(err, ErrKeysUnavailable) || err.Error() != "seal: verification keys unavailable: request deadline" {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+	r.Header.Set("Authorization", "Bearer "+key)
+	w := httptest.NewRecorder()
+	v.HTTP(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("authenticated") })).ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("WWW-Authenticate") != "" {
+		t.Fatal(w.Code, w.Header())
+	}
+}

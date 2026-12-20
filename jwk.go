@@ -123,7 +123,18 @@ func (j jwk) thumbprint() string {
 	return base64.RawURLEncoding.EncodeToString(hash[:])
 }
 
-// Bytes in Go 1.27 panics for an incomplete public key with nil coordinates.
+// completeP256 reports whether k is a whole P-256 public key that
+// ecdsa.Verify can use without panicking.
+func completeP256(k *ecdsa.PublicKey) bool {
+	if k == nil || k.Curve != elliptic.P256() {
+		return false
+	}
+	_, err := publicPoint(k)
+	return err == nil
+}
+
+// publicPoint returns the uncompressed encoding of k. Bytes in Go 1.27
+// panics for an incomplete public key with nil coordinates.
 func publicPoint(k *ecdsa.PublicKey) (point []byte, err error) {
 	defer func() {
 		if recover() != nil {

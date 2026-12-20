@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-20
+
+Released as `v0.9.1`.
+
+### Fixed
+
+- `APIKeyVerifier`, `HMACVerifier` and `Introspector` report a request whose context ends while the key store or introspection endpoint is still answering as an error matching `ErrKeysUnavailable` and `context.Cause(ctx)`, so their `HTTP` handlers respond 503 instead of 401 with a challenge, like `Verifier`. Clients no longer discard valid credentials after a server-side timeout.
+- A JWKS that publishes several usable keys under one `kid` (or several without one) no longer fails as a whole: only that identifier is ignored, with a warning, and tokens signed with the other keys keep verifying.
+- `JWKS` and `OIDC` key lookups cancelled while a refresh runs return `context.Cause(ctx)` rather than `ctx.Err()`.
+- The in-memory `NewNonceCache` forgets expired nonces in expiry order instead of scanning the whole cache under its lock once full.
+- `workload`: `Identity.Authenticate` accepts the `Bearer` scheme in any case, as `seal` does (RFC 9110).
+
+### Changed
+
+- P-256 keys are checked for completeness through `PublicKey.Bytes` instead of the deprecated `X`/`Y` fields; JWT claim parsing no longer allocates a map per token; `workload` uses `cmp.Or`.
+
 ## [0.9.0] - 2026-12-18
 
 Released as `v0.9.0`.

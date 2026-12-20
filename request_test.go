@@ -113,7 +113,7 @@ func TestCache(t *testing.T) {
 	}
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := c.get(cancelled, "z"); !errors.Is(err, context.Canceled) {
+	if _, err := c.get(cancelled, "z"); !errors.Is(err, context.Canceled) || !errors.Is(err, ErrKeysUnavailable) {
 		t.Fatal(err)
 	}
 	// Expired entries are dropped first when the cache is full.
@@ -141,7 +141,7 @@ func TestCacheWaiterCancelledAfterLoad(t *testing.T) {
 	})
 	cancel()
 	close(release)
-	if err := <-done; !errors.Is(err, context.Canceled) {
+	if err := <-done; !errors.Is(err, context.Canceled) || !errors.Is(err, ErrKeysUnavailable) {
 		t.Fatal(err)
 	}
 	if v, err := c.get(t.Context(), "k"); err != nil || v != 1 {

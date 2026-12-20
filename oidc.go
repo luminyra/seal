@@ -150,11 +150,11 @@ func (s *oidcKeys) Key(ctx context.Context, kid, alg string) (any, error) {
 	}
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, context.Cause(ctx)
 	case <-call.done:
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if ctx.Err() != nil {
+		return nil, context.Cause(ctx)
 	}
 	s.mu.Lock()
 	keys = s.keys

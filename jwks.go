@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -190,10 +191,10 @@ func (s *remoteKeys) Key(ctx context.Context, kid, alg string) (any, error) {
 	}
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, context.Cause(ctx)
 	case <-call.done:
-		if err := ctx.Err(); err != nil {
-			return nil, err
+		if ctx.Err() != nil {
+			return nil, context.Cause(ctx)
 		}
 		return s.resolve(kid, alg, call.err)
 	}
@@ -269,14 +270,23 @@ func (s *remoteKeys) fetch(ctx context.Context) (map[string]verificationKey, tim
 		return nil, 0, errors.New("seal: invalid JWKS response")
 	}
 	keys := make(map[string]verificationKey, len(set.Keys))
+	var ambiguous []string
 	for _, j := range set.Keys {
 		// A secret published over HTTP is no secret: verify HS256 only
 		// with keys provisioned directly through StaticKeys.
 		if k := j.verificationKey(); k.value != nil && k.alg != "HS256" {
 			if _, found := keys[j.KID]; found {
-				return nil, 0, errors.New("seal: ambiguous key identifier in JWKS")
+				ambiguous = append(ambiguous, j.KID)
 			}
 			keys[j.KID] = k
+		}
+	}
+	// Two usable keys under one identifier leave no way to tell which signed
+	// a token: drop that identifier, but keep verifying with the others.
+	for _, kid := range ambiguous {
+		if _, found := keys[kid]; found {
+			delete(keys, kid)
+			slog.WarnContext(ctx, "JWKS publishes several keys under one key identifier; ignoring them", "kid", kid)
 		}
 	}
 	return keys, cacheTTL(resp.Header.Values("Cache-Control"), s.cfg.TTL), nil
