@@ -620,6 +620,43 @@ associated data binds a message to what it is about. This is what CryptoKit's
 so an iOS app opens what a Go service seals and the other way round. A sealed
 message does not authenticate its sender.
 
+## One-time passwords and recovery codes
+
+Package [`seal/otp`](otp) implements HMAC-based (RFC 4226) and time-based
+(RFC 6238) one-time passwords, `otpauth://` provisioning URIs for authenticator
+apps, and single-use recovery codes with zero dependencies outside the standard
+library.
+
+```go
+totp, err := otp.NewTOTP(otp.TOTPConfig{Skew: otp.DefaultSkew}) // SHA-1, 6 digits, 30s, ±1 step
+if err != nil {
+    return err
+}
+secret, err := otp.GenerateSecret(0) // 20 random bytes (160 bits)
+if err != nil {
+    return err
+}
+uri, err := totp.URI(secret, "Luminyra", "alice@example.com")
+
+// Verify in constant time and persist lastStep to reject replays:
+lastStep, err := totp.VerifyAfter(secret, code, time.Now(), storedLastStep)
+```
+
+`NewHOTP` and `NewTOTP` support `SHA1` (default), `SHA256` and `SHA512`, 6 or 8
+digits, custom whole-second TOTP periods, and look-ahead / skew windows. All
+comparisons run in constant time without early exit, and `TOTP.VerifyAfter`
+rejects codes at or before `lastUsedStep` with `otp.ErrReplayed` (which also
+matches `otp.ErrInvalidCode`). `EncodeSecret`, `DecodeSecret`, `URI.Format` and
+`ParseURI` handle Base32 secrets and `otpauth://` URIs.
+
+`GenerateRecoveryCodes` produces 16-character Crockford Base32 codes (80 bits
+of entropy, grouped as `XXXX-XXXX-XXXX-XXXX`), omitting ambiguous `I`, `L`, `O`
+and `U`. `NormalizeRecoveryCode` tolerates case, whitespace, hyphens and `I`/`L`
+or `O` typos. Store only digests from `HashRecoveryCode` (SHA-256) or
+`HashRecoveryCodeKeyed` (HMAC-SHA-256), and check presented codes in constant
+time with `VerifyRecoveryCode` or `VerifyRecoveryCodeKeyed`, which return the
+matched index so the caller can mark that code used.
+
 ## Performance
 
 Apple M4, Go 1.27, `make bench`. Times are per operation.

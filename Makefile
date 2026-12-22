@@ -6,7 +6,7 @@ BENCH ?= .
 COUNT ?= 6
 COVER_MIN ?= 95
 # The library packages whose coverage cover checks.
-LIBRARY = .,./box,./internal/origin,./pass,./safe,./workload
+LIBRARY = .,./box,./internal/origin,./otp,./pass,./safe,./workload
 
 .DEFAULT_GOAL := help
 .PHONY: help fmt fmt-check tidy vet fix test race cover bench check clean

@@ -17,7 +17,9 @@
 // background calls, use a ClientCredentials source as its fallback.
 //
 // Package github.com/luminyra/seal/pass carries a verified identity from a
-// gateway to the services behind it in signed headers, and package
+// gateway to the services behind it in signed headers, package
 // github.com/luminyra/seal/safe seals secrets at rest with a rotating
-// AES-256-GCM keyring.
+// AES-256-GCM keyring, package github.com/luminyra/seal/box seals messages to
+// an X25519 public key, and package github.com/luminyra/seal/otp provides
+// HOTP/TOTP one-time passwords, otpauth:// URIs and single-use recovery codes.
 package seal
