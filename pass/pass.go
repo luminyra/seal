@@ -245,8 +245,15 @@ func (h HeaderCarrier) Get(name string) string {
 // Set replaces the named header with value.
 func (h HeaderCarrier) Set(name, value string) { http.Header(h).Set(name, value) }
 
-// Del deletes the named header.
-func (h HeaderCarrier) Del(name string) { http.Header(h).Del(name) }
+// Del deletes the named header in any case, including a key that was stored
+// without http.Header's canonical form.
+func (h HeaderCarrier) Del(name string) {
+	for k := range h {
+		if strings.EqualFold(k, name) {
+			delete(h, k)
+		}
+	}
+}
 
 // Keys lists the header names present.
 func (h HeaderCarrier) Keys() []string {

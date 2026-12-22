@@ -88,6 +88,12 @@ func TestStrip(t *testing.T) {
 	if len(h) != 3 || h.Get("Identity") != "c" || h.Get("X-Identity-Subject") != "e" {
 		t.Fatal(h)
 	}
+	// Keys that code wrote to the map directly may not be canonical.
+	h = http.Header{"identity-subject": {"a"}, "Identity-Subject": {"b"}, "IDENTITY-x": {"c"}, "other": {"d"}}
+	Strip(HeaderCarrier(h))
+	if len(h) != 1 || h["other"] == nil {
+		t.Fatal(h)
+	}
 	m := MapCarrier{"IDENTITY-SUBJECT": "a", "identity-org": "b", "Other": "c"}
 	Strip(m)
 	if len(m) != 1 || m["Other"] != "c" {

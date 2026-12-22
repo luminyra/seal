@@ -247,6 +247,38 @@ func TestServiceTokens(t *testing.T) {
 	if status, body, err := get(t, both, s.URL, ""); err != nil || status != 200 || body != "bell+cert+token" {
 		t.Fatal(status, body, err)
 	}
+	// The token stays at the origin that a redirect chain began at, whether
+	// the transport or the caller set it, and each host called directly gets
+	// it.
+	seen := make(chan string, 1)
+	record := func(w http.ResponseWriter, r *http.Request) { seen <- r.Header.Get(workload.Header) }
+	second := httptest.NewServer(http.HandlerFunc(record))
+	defer second.Close()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/target", record)
+	mux.Handle("/local", http.RedirectHandler("/target", http.StatusFound))
+	mux.Handle("/remote", http.RedirectHandler(second.URL, http.StatusFound))
+	first := httptest.NewServer(mux)
+	defer first.Close()
+	plain := &http.Client{Transport: bell.Transport(nil, "coffer")}
+	for _, tc := range []struct {
+		url, explicit string
+		sent          bool
+	}{
+		{first.URL + "/target", "", true},
+		{second.URL, "", true},
+		{first.URL + "/local", "", true},
+		{first.URL + "/remote", "", false},
+		{first.URL + "/remote", "Bearer mine", false},
+		{first.URL + "/local", "Bearer mine", true},
+	} {
+		if _, _, err := get(t, plain, tc.url, tc.explicit); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-seen; (got != "") != tc.sent {
+			t.Errorf("%s with %q: got %q", tc.url, tc.explicit, got)
+		}
+	}
 	// The scheme is case-insensitive.
 	mine, _ := fake.signer.Sign(t.Context(), seal.Token{Subject: bell.ID(), Audience: []string{"coffer"}})
 	if status, body, err := get(t, &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}, s.URL, "bearer "+mine); err != nil || status != 200 || body != "bell+token" {

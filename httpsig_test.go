@@ -480,3 +480,118 @@ func BenchmarkHMACVerify(b *testing.B) {
 		}
 	})
 }
+
+// lateBody runs arrive before its first byte is read, as a client that holds
+// the body back does.
+type lateBody struct {
+	io.Reader
+	arrive func()
+}
+
+func (b *lateBody) Read(p []byte) (int, error) {
+	if b.arrive != nil {
+		b.arrive()
+		b.arrive = nil
+	}
+	return b.Reader.Read(p)
+}
+
+// nonceFunc is a NonceCache.
+type nonceFunc func(nonce string, expires time.Time) (bool, error)
+
+func (f nonceFunc) Use(_ context.Context, nonce string, expires time.Time) (bool, error) {
+	return f(nonce, expires)
+}
+
+// A replay whose body, or whose way to the nonce cache, outlasts the window
+// must not pass because the cache has forgotten the nonce by then.
+func TestHMACReplayOutlastsWindow(t *testing.T) {
+	const body = `{"sku":7}`
+	clk := newClock()
+	signer := &HMACSigner{KeyID: "partner-1", Secret: []byte(hmacSecret), Nonce: true, Now: clk.Now}
+	nonces := NewNonceCache(0).(*memoryNonces)
+	nonces.now = clk.Now
+	v := hmacVerifier(t, HMACConfig{Nonces: nonces, Now: clk.Now})
+	first := httptest.NewRequest("POST", "http://api.example/pay", strings.NewReader(body))
+	if err := signer.Sign(first); err != nil {
+		t.Fatal(err)
+	}
+	replay := func(delay time.Duration) error {
+		r := httptest.NewRequest("POST", "http://api.example/pay", &lateBody{strings.NewReader(body), func() { clk.Add(delay) }})
+		r.Header.Set("Authorization", first.Header.Get("Authorization"))
+		_, err := v.AuthenticateRequest(r)
+		return err
+	}
+	if _, err := v.AuthenticateRequest(first); err != nil {
+		t.Fatal(err)
+	}
+	clk.Add(5*time.Minute - time.Second)
+	if err := replay(time.Second); err != ErrUnauthenticated {
+		t.Fatal("accepted a replay at the last instant of the window:", err)
+	}
+	clk.Add(-time.Second)
+	if err := replay(time.Minute); err != ErrUnauthenticated {
+		t.Fatal("accepted a replay whose body came after the window:", err)
+	}
+
+	// Without a nonce cache too, the time counts once the body is there.
+	plain := hmacVerifier(t, HMACConfig{Now: clk.Now})
+	held := httptest.NewRequest("POST", "http://api.example/pay", strings.NewReader(body))
+	if err := signer.Sign(held); err != nil {
+		t.Fatal(err)
+	}
+	held.Body = io.NopCloser(&lateBody{strings.NewReader(body), func() { clk.Add(6 * time.Minute) }})
+	if _, err := plain.AuthenticateRequest(held); err != ErrUnauthenticated {
+		t.Fatal("accepted a body that came after the window:", err)
+	}
+
+	// The same while the nonce cache is slow to answer.
+	slow := hmacVerifier(t, HMACConfig{Now: clk.Now, Nonces: nonceFunc(func(_ string, expires time.Time) (bool, error) {
+		clk.Add(time.Hour)
+		return true, nil // forgotten long ago
+	})})
+	late := httptest.NewRequest("GET", "http://api.example/", nil)
+	if err := signer.Sign(late); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := slow.AuthenticateRequest(late); err != ErrUnauthenticated {
+		t.Fatal("accepted a request that reached the nonce cache after the window:", err)
+	}
+}
+
+// A signature stays unusable for as long as it is accepted, and longer.
+func TestHMACNonceLifetime(t *testing.T) {
+	clk := newClock()
+	var kept time.Time
+	v := hmacVerifier(t, HMACConfig{Now: clk.Now, Skew: time.Minute, Nonces: nonceFunc(func(_ string, expires time.Time) (bool, error) {
+		kept = expires
+		return true, nil
+	})})
+	r := httptest.NewRequest("GET", "http://api.example/", nil)
+	if err := (&HMACSigner{KeyID: "partner-1", Secret: []byte(hmacSecret), Nonce: true, Now: clk.Now}).Sign(r); err != nil {
+		t.Fatal(err)
+	}
+	accepted := clk.Now().Add(time.Minute)
+	if _, err := v.AuthenticateRequest(r); err != nil {
+		t.Fatal(err)
+	}
+	if !kept.After(accepted.Add(time.Second)) {
+		t.Fatalf("nonce kept until %s, signature accepted until %s", kept, accepted)
+	}
+}
+
+// A key that expires while the body arrives no longer counts.
+func TestHMACKeyExpiresDuringBody(t *testing.T) {
+	clk := newClock()
+	key := hmacKey()
+	key.ExpiresAt = clk.Now().Add(time.Second)
+	v := hmacVerifier(t, HMACConfig{Keys: StaticHMACKeys(key), Now: clk.Now})
+	r := httptest.NewRequest("POST", "http://api.example/", &lateBody{strings.NewReader("x"), nil})
+	if err := (&HMACSigner{KeyID: "partner-1", Secret: []byte(hmacSecret), Now: clk.Now}).Sign(r); err != nil {
+		t.Fatal(err)
+	}
+	r.Body = io.NopCloser(&lateBody{strings.NewReader("x"), func() { clk.Add(time.Second) }})
+	if _, err := v.AuthenticateRequest(r); err != ErrUnauthenticated {
+		t.Fatal(err)
+	}
+}

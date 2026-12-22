@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/luminyra/seal/internal/origin"
 )
 
 // HMACScheme is the authorization scheme of HMAC-signed requests.
@@ -273,7 +275,7 @@ func (s *HMACSigner) RoundTrip(r *http.Request) (*http.Response, error) {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	if !sameOrigin(r) {
+	if !origin.Same(r) {
 		return base.RoundTrip(r)
 	}
 	clone := r.Clone(r.Context())
@@ -289,7 +291,8 @@ func (s *HMACSigner) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // NonceCache remembers the nonces of signed requests so that a captured
 // request cannot be replayed. Implement it over a shared store, such as
-// Redis SET NX, when several instances verify requests.
+// Redis SET NX, when several instances verify requests. A store must not
+// forget a nonce before expires, so round a coarser lifetime up.
 type NonceCache interface {
 	// Use records nonce until expires and reports whether it was new: false
 	// when it is already recorded and has not expired. An error means it
@@ -329,7 +332,8 @@ func (q *nonceQueue) Pop() any {
 // NewNonceCache returns an in-memory NonceCache holding at most size
 // nonces; zero selects 100000. When it is full of unexpired nonces, Use
 // reports an error rather than forget one, so requests fail with 503 until
-// some expire. Size it for the request rate times twice the clock skew.
+// some expire. Size it for the request rate times twice the clock skew plus
+// ten seconds.
 func NewNonceCache(size int) NonceCache {
 	if size <= 0 {
 		size = 100000
@@ -358,6 +362,12 @@ func (c *memoryNonces) Use(_ context.Context, nonce string, expires time.Time) (
 	heap.Push(&c.queue, nonceExpiry{nonce, expires})
 	return true, nil
 }
+
+// nonceGrace is how long a nonce is kept beyond the last moment its
+// signature is accepted, so that neither the exact end of the window, nor a
+// store's rounding, nor the clock of another instance running a little
+// behind lets the store forget a nonce too soon.
+const nonceGrace = 10 * time.Second
 
 // HMACConfig configures an HMACVerifier. Its tags let
 // github.com/luminyra/conf and TOML decoders fill it; nest it in a service's
@@ -511,7 +521,8 @@ func (v *HMACVerifier) lookup(ctx context.Context, id string) (*hmacEntry, time.
 // It reads the body of r, up to MaxBody, and replaces it with an in-memory
 // copy for the handler. It rejects a signature that lacks a required
 // header, has a timestamp outside the clock skew window, or, with a
-// NonceCache, has no nonce or a nonce seen before.
+// NonceCache, has no nonce or a nonce seen before. The timestamp must still
+// be within the window once the body has arrived.
 func (v *HMACVerifier) AuthenticateRequest(r *http.Request) (context.Context, error) {
 	ctx := r.Context()
 	reject := func(reason string) (context.Context, error) {
@@ -526,8 +537,11 @@ func (v *HMACVerifier) AuthenticateRequest(r *http.Request) (context.Context, er
 	if !ok {
 		return reject("malformed authorization")
 	}
-	now := v.now()
-	if t := time.Unix(req.timestamp, 0); t.Before(now.Add(-v.skew)) || t.After(now.Add(v.skew)) {
+	signedAt := time.Unix(req.timestamp, 0)
+	current := func(now time.Time) bool {
+		return !signedAt.Before(now.Add(-v.skew)) && !signedAt.After(now.Add(v.skew))
+	}
+	if !current(v.now()) {
 		return reject("timestamp outside the clock skew window")
 	}
 	for _, name := range v.headers {
@@ -545,9 +559,6 @@ func (v *HMACVerifier) AuthenticateRequest(r *http.Request) (context.Context, er
 	if entry == nil {
 		return reject("unknown key")
 	}
-	if !entry.expires.IsZero() && !now.Before(entry.expires) {
-		return reject("expired key")
-	}
 	var body []byte
 	if r.Body != nil && r.Body != http.NoBody {
 		body, err = io.ReadAll(io.LimitReader(r.Body, v.maxBody+1))
@@ -558,6 +569,15 @@ func (v *HMACVerifier) AuthenticateRequest(r *http.Request) (context.Context, er
 		if int64(len(body)) > v.maxBody {
 			return reject("body too large")
 		}
+	}
+	// The caller decides how long the body takes, so only now does the time
+	// count.
+	now := v.now()
+	if !current(now) {
+		return reject("timestamp outside the clock skew window")
+	}
+	if !entry.expires.IsZero() && !now.Before(entry.expires) {
+		return reject("expired key")
 	}
 	message, err := req.stringToSign(r, r.Host, body)
 	if err != nil {
@@ -573,12 +593,17 @@ func (v *HMACVerifier) AuthenticateRequest(r *http.Request) (context.Context, er
 		return reject("invalid signature")
 	}
 	if v.nonces != nil {
-		fresh, err := v.nonces.Use(ctx, req.keyID+":"+req.nonce, time.Unix(req.timestamp, 0).Add(v.skew))
+		fresh, err := v.nonces.Use(ctx, req.keyID+":"+req.nonce, signedAt.Add(v.skew+nonceGrace))
 		if err != nil {
 			return ctx, unavailable(err)
 		}
 		if !fresh {
 			return reject("replayed nonce")
+		}
+		// A request held up on its way to the cache may have arrived after
+		// the cache forgot the nonce.
+		if !current(v.now()) {
+			return reject("timestamp outside the clock skew window")
 		}
 	}
 	return context.WithValue(ctx, claimsKey{}, entry.id), nil

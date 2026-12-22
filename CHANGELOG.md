@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-22
+
+Released as `v0.9.2`.
+
+### Security
+
+- `HMACVerifier` checks a signature's timestamp, and its key's expiry, again once the body has arrived and once the `NonceCache` has answered, and keeps nonces longer than any signature is accepted. A captured request whose replay held its body back past the end of the window was accepted a second time, because the nonce had been forgotten by then. A request whose body takes longer than the window to arrive is now rejected.
+- `workload`: `Identity.Transport` no longer sends the service token, nor one that the caller set, with a request that a redirect sent to another origin. Direct requests to several hosts through one transport each still carry it.
+- `pass`: `HeaderCarrier.Del`, and so `Strip` and `Signer.Write`, removes a header whatever the case of its key. Keys written to the header map without canonicalization used to survive.
+
 ## [0.9.1] - 2026-12-20
 
 Released as `v0.9.1`.

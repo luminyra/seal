@@ -229,7 +229,8 @@ those services only. A certificate and a token that name different services,
 or a token that fails verification, are refused; `callers` applies to both.
 For gRPC, pass `id.Credentials(audience)` to `grpc.WithPerRPCCredentials` and
 `id.ClientTLS(service)` to `credentials.NewTLS`; `mw.Workload` in trans/rpc
-authenticates on the server. Run `id.Run` to pick up renewed certificates.
+authenticates on the server. One transport may call several hosts, but a
+request that a redirect sent to another origin carries no service token. Run `id.Run` to pick up renewed certificates.
 Every method of a nil `*workload.Identity` serves and calls in plain text, so
 a disabled section needs no branches.
 
@@ -387,10 +388,12 @@ comment is the exact reference, and a test pins it.
 
 The signer covers `host` and `content-type` by default; the verifier requires
 `host` unless `Headers` says otherwise. Signatures more than `Skew` (default
-five minutes) from the current time are rejected. With a `NonceCache`, every
-signature needs a nonce, and one seen within the window is a replay;
-`NewNonceCache` keeps them in memory, so implement the interface over a
-shared store when several instances verify. The verifier reads up to
+five minutes) from the current time are rejected, judged once the body has
+arrived, so a client must send its body within the window too. With a
+`NonceCache`, every signature needs a nonce, and one seen within the window is
+a replay; `NewNonceCache` keeps them in memory, so implement the interface
+over a shared store when several instances verify, and never forget a nonce
+before the `expires` it was stored with. The verifier reads up to
 `MaxBody` (default 10 MiB) of the body to check its digest and hands the
 handler an in-memory copy. Like `Transport`, the signer leaves a request that
 a redirect sent to another origin unsigned.
@@ -503,7 +506,8 @@ type Identity struct {
 Lists travel as items separated by one space, and an empty field is not
 sent. `roles` and `org_roles` may each be an array of strings or a
 space-separated string. The gateway writes them; `Signer.Write` first deletes
-every inbound header that starts with `Identity-`, known or not, so a caller
+every inbound header that starts with `Identity-`, known or not and in any
+case, so a caller
 cannot pose as anyone:
 
 ```go

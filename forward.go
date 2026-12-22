@@ -3,10 +3,10 @@ package seal
 import (
 	"context"
 	"log/slog"
-	"net"
 	"net/http"
-	"net/url"
 	"strings"
+
+	"github.com/luminyra/seal/internal/origin"
 )
 
 type forwardedTokens struct {
@@ -62,7 +62,7 @@ func (t *Transport) RoundTrip(r *http.Request) (*http.Response, error) {
 			return base.RoundTrip(r)
 		}
 	}
-	if !sameOrigin(r) {
+	if !origin.Same(r) {
 		return base.RoundTrip(r)
 	}
 	var token string
@@ -82,31 +82,6 @@ func (t *Transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	clone.Header.Set("Authorization", "Bearer "+token)
 	return base.RoundTrip(clone)
-}
-
-// sameOrigin reports whether r began its redirect chain, or has the scheme
-// and host of the request that did.
-func sameOrigin(r *http.Request) bool {
-	first := r
-	for first.Response != nil && first.Response.Request != nil {
-		first = first.Response.Request
-	}
-	return first == r || strings.EqualFold(first.URL.Scheme, r.URL.Scheme) && origin(first.URL) == origin(r.URL)
-}
-
-// origin returns the lowercase host and port of u, filling in the default
-// port of its scheme.
-func origin(u *url.URL) string {
-	port := u.Port()
-	if port == "" {
-		switch strings.ToLower(u.Scheme) {
-		case "http":
-			port = "80"
-		case "https":
-			port = "443"
-		}
-	}
-	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
 }
 
 // LogAttrs returns the user.id and tenant.id attributes of the verified

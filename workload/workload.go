@@ -38,6 +38,7 @@ import (
 
 	"github.com/luminyra/mint"
 	"github.com/luminyra/seal"
+	"github.com/luminyra/seal/internal/origin"
 )
 
 const (
@@ -398,8 +399,11 @@ func (i *Identity) Tokens(audience string) seal.TokenSource {
 }
 
 // Transport returns base, or http.DefaultTransport, sending a service token
-// for audience in Header with every request that has none. It returns base
-// when the service sends no tokens.
+// for audience in Header with every request that has none. A request that
+// follows a redirect to another scheme, host or port than the one its chain
+// began at goes on without Header, as with seal.Transport; requests sent
+// directly to different hosts each get the token. It returns base when the
+// service sends no tokens.
 func (i *Identity) Transport(base http.RoundTripper, audience string) http.RoundTripper {
 	if base == nil {
 		base = http.DefaultTransport
@@ -417,6 +421,15 @@ type transport struct {
 }
 
 func (t *transport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if !origin.Same(r) {
+		// http.Client copies a Header that the caller set to the redirected
+		// request, since it does not know that it holds a credential.
+		if len(r.Header.Values(Header)) > 0 {
+			r = r.Clone(r.Context())
+			r.Header.Del(Header)
+		}
+		return t.base.RoundTrip(r)
+	}
 	if r.Header.Get(Header) != "" {
 		return t.base.RoundTrip(r)
 	}
