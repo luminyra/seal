@@ -7,12 +7,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/luminyra/seal/internal/origin"
 )
 
 // TokenSource supplies bearer tokens for outgoing requests.
@@ -55,7 +56,7 @@ func (cfg ClientConfig) Validate() error {
 	var errs []error
 	if endpoint, err := url.Parse(cfg.TokenURL); err != nil || !endpoint.IsAbs() || endpoint.Hostname() == "" {
 		errs = append(errs, fieldError{"token_url", errors.New("an absolute URL with a host is required")})
-	} else if !secureURL(endpoint, cfg.AllowHTTP) {
+	} else if !origin.Secure(endpoint, cfg.AllowHTTP) {
 		errs = append(errs, fieldError{"token_url", errors.New("must use HTTPS or explicitly permitted HTTP")})
 	}
 	if cfg.ClientID == "" {
@@ -117,17 +118,6 @@ func ClientCredentials(cfg ClientConfig) (TokenSource, error) {
 		},
 		now: cfg.Now,
 	}, nil
-}
-
-// secureURL reports whether u uses https, or http with a loopback host or
-// allowHTTP set.
-func secureURL(u *url.URL, allowHTTP bool) bool {
-	if strings.EqualFold(u.Scheme, "https") {
-		return true
-	}
-	host := u.Hostname()
-	ip, _ := netip.ParseAddr(host)
-	return strings.EqualFold(u.Scheme, "http") && (allowHTTP || strings.EqualFold(host, "localhost") || ip.IsLoopback())
 }
 
 type credentialSource struct {

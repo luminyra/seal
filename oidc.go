@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/luminyra/seal/internal/origin"
 )
 
 // ProviderMetadata is the part of an OpenID Provider's discovery document
@@ -67,7 +69,7 @@ func discover(ctx context.Context, issuer string, cfg JWKSConfig) (*ProviderMeta
 	if meta.Issuer != issuer {
 		return nil, 0, fmt.Errorf("seal: OpenID Provider discovery names issuer %q instead of %q", meta.Issuer, issuer)
 	}
-	if u, err := url.Parse(meta.JWKSURI); err != nil || !u.IsAbs() || u.Hostname() == "" || !secureURL(u, cfg.AllowHTTP) {
+	if u, err := url.Parse(meta.JWKSURI); err != nil || !u.IsAbs() || u.Hostname() == "" || !origin.Secure(u, cfg.AllowHTTP) {
 		return nil, 0, errors.New("seal: OpenID Provider discovery has no secure jwks_uri")
 	}
 	return &meta, cacheTTL(resp.Header.Values("Cache-Control"), cfg.TTL), nil
@@ -78,7 +80,7 @@ func checkIssuerURL(issuer string, allowHTTP bool) error {
 	if err != nil || !u.IsAbs() || u.Hostname() == "" || u.RawQuery != "" || u.Fragment != "" {
 		return errors.New("seal: an absolute issuer URL with a host and no query or fragment is required")
 	}
-	if !secureURL(u, allowHTTP) {
+	if !origin.Secure(u, allowHTTP) {
 		return errors.New("seal: the issuer URL must use HTTPS or explicitly permitted HTTP")
 	}
 	return nil

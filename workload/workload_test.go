@@ -377,6 +377,17 @@ func TestValidate(t *testing.T) {
 	if err := allowed.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	// Without allow_http, plain http is for loopback addresses only, as in seal.
+	for issuer, want := range map[string]bool{
+		"http://localhost:8081": true, "http://127.0.0.1:8081": true, "http://[::1]:8081": true, "HTTPS://ward": true,
+		"http://localhost.example": false, "http://10.0.0.1": false, "https://": false, "https://:443": false, "//ward": false, "ward": false,
+	} {
+		c := good
+		c.Tokens.Issuer = issuer
+		if err := c.Validate(); (err == nil) != want {
+			t.Errorf("issuer %q: %v", issuer, err)
+		}
+	}
 	if err := (workload.Config{TrustDomain: "!"}).Validate(); err != nil {
 		t.Fatal("a disabled section is checked")
 	}

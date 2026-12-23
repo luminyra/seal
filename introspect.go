@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/luminyra/coll"
+	"github.com/luminyra/seal/internal/origin"
 )
 
 // IntrospectionConfig configures an Introspector. Its tags let
@@ -75,7 +76,7 @@ func (cfg IntrospectionConfig) Validate() error {
 	var errs []error
 	if endpoint, err := url.Parse(cfg.URL); err != nil || !endpoint.IsAbs() || endpoint.Hostname() == "" {
 		errs = append(errs, fieldError{"url", errors.New("an absolute URL with a host is required")})
-	} else if !secureURL(endpoint, cfg.AllowHTTP) {
+	} else if !origin.Secure(endpoint, cfg.AllowHTTP) {
 		errs = append(errs, fieldError{"url", errors.New("must use HTTPS or explicitly permitted HTTP")})
 	}
 	if cfg.ClientSecret != "" && cfg.ClientID == "" {

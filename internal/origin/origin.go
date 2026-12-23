@@ -1,10 +1,12 @@
-// Package origin tells whether a request may carry the credentials meant for
-// the origin that its redirect chain began at.
+// Package origin tells which URLs may be sent credentials or be trusted for
+// keys, and whether a redirected request may still carry the credentials
+// meant for the origin that its redirect chain began at.
 package origin
 
 import (
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 )
@@ -32,4 +34,15 @@ func hostPort(u *url.URL) string {
 		}
 	}
 	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+}
+
+// Secure reports whether u uses https, or http with a loopback host or
+// allowHTTP set.
+func Secure(u *url.URL, allowHTTP bool) bool {
+	if strings.EqualFold(u.Scheme, "https") {
+		return true
+	}
+	host := u.Hostname()
+	ip, _ := netip.ParseAddr(host)
+	return strings.EqualFold(u.Scheme, "http") && (allowHTTP || strings.EqualFold(host, "localhost") || ip.IsLoopback())
 }

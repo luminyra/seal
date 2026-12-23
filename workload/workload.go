@@ -96,7 +96,8 @@ type Tokens struct {
 	// without it they are called with the system's roots, as a public
 	// issuer is.
 	Service string `toml:"service" json:"service" env:"SERVICE" usage:"ward's service name, to reach it with mutual TLS; empty for a public issuer"`
-	// AllowHTTP permits plain http URLs, such as inside a mesh.
+	// AllowHTTP permits plain http URLs beyond loopback addresses, such as
+	// inside a mesh.
 	AllowHTTP bool `toml:"allow_http" json:"allow_http" env:"ALLOW_HTTP" usage:"permit plain http token and key URLs"`
 }
 
@@ -138,8 +139,8 @@ func (c Config) Validate() error {
 	}
 	if c.Tokens.Issuer != "" {
 		for field, value := range map[string]string{"tokens.issuer": c.Tokens.Issuer, "tokens.token_url": c.Tokens.TokenURL, "tokens.jwks_url": c.Tokens.JWKSURL} {
-			if value != "" && !secureURL(value, c.Tokens.AllowHTTP) {
-				errs = append(errs, fieldError{field, errors.New("must be an https URL, or http with allow_http")})
+			if value != "" && !validURL(value, c.Tokens.AllowHTTP) {
+				errs = append(errs, fieldError{field, errors.New("must be an https URL, or http on a loopback address or with allow_http")})
 			}
 		}
 		if c.Tokens.Service != "" && !serviceName.MatchString(c.Tokens.Service) {
@@ -164,9 +165,11 @@ func validTrustDomain(s string) bool {
 	return true
 }
 
-func secureURL(raw string, allowHTTP bool) bool {
+// validURL reports whether raw is an absolute URL that seal takes for keys
+// and tokens.
+func validURL(raw string, allowHTTP bool) bool {
 	u, err := url.Parse(raw)
-	return err == nil && u.Host != "" && (u.Scheme == "https" || u.Scheme == "http" && allowHTTP)
+	return err == nil && u.Hostname() != "" && origin.Secure(u, allowHTTP)
 }
 
 // ID returns the SPIFFE ID of service in trustDomain.

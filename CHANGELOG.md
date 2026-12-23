@@ -9,6 +9,7 @@
 ### Changed
 
 - `JWKS` and `OIDC`: once the key set has expired, a token whose key is in it, within `MaxStale`, waits for a refresh for at most one second from the start of the refresh. After that the previous key is used and the refresh goes on in the background. An issuer that accepted connections and did not answer held up every request for up to ten seconds, and failed those with a shorter deadline. A refresh that takes less than a second still decides, so a withdrawn key is accepted no longer than before then; with a slower one it is accepted until the refresh ends. Key IDs that are not in the set wait for the refresh as before.
+- `workload`: the token and key URLs follow the rule of the rest of seal: plain `http` is accepted for `localhost` and loopback addresses without `allow_http`. A URL without a host name, such as `https://:443`, is rejected.
 
 ## [0.9.2] - 2026-12-22
 

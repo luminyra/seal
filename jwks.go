@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/luminyra/seal/internal/origin"
 )
 
 // JWKSConfig controls how the verifier fetches and caches a trusted key set.
@@ -134,7 +136,7 @@ func (cfg JWKSConfig) normalize() (JWKSConfig, error) {
 	}
 	next := client.CheckRedirect
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if !secureURL(req.URL, cfg.AllowHTTP) {
+		if !origin.Secure(req.URL, cfg.AllowHTTP) {
 			return errors.New("seal: redirect to a URL without HTTPS")
 		}
 		if next != nil {
@@ -160,7 +162,7 @@ func newRemoteKeys(rawURL string, cfg JWKSConfig, invalid error) *remoteKeys {
 	s := &remoteKeys{url: rawURL, cfg: cfg, cfgErr: invalid}
 	if u, err := url.Parse(rawURL); err != nil || !u.IsAbs() || u.Hostname() == "" {
 		s.urlErr = errors.New("seal: an absolute JWKS URL with a host is required")
-	} else if !secureURL(u, cfg.AllowHTTP) {
+	} else if !origin.Secure(u, cfg.AllowHTTP) {
 		s.urlErr = errors.New("seal: the JWKS URL must use HTTPS or explicitly permitted HTTP")
 	}
 	return s
