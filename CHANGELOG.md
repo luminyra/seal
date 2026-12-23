@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-23
+
+Released as `v0.10.0`.
+
 ### Added
 
 - Package `otp`: standard-library-only HOTP (RFC 4226) and TOTP (RFC 6238) one-time passwords (`NewHOTP`, `NewTOTP`, `SHA1`/`SHA256`/`SHA512`, 6 or 8 digits, configurable period and skew, constant-time verification and `VerifyAfter` replay protection returning the matched time step), secret generation and tolerant Base32 encoding (`GenerateSecret`, `EncodeSecret`, `DecodeSecret`), `otpauth://` URI building and parsing (`URI.Format`, `ParseURI`, `TOTP.URI`, `HOTP.URI`), and single-use Crockford Base32 recovery codes with normalization, SHA-256 or HMAC-SHA-256 hashing, and constant-time verification (`GenerateRecoveryCodes`, `NormalizeRecoveryCode`, `HashRecoveryCode`, `HashRecoveryCodeKeyed`, `VerifyRecoveryCode`, `VerifyRecoveryCodeKeyed`).
