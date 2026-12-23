@@ -29,7 +29,7 @@ type JWKSConfig struct {
 	// unless TTL is shorter. Zero selects one minute.
 	MinRefresh time.Duration `toml:"min_refresh" json:"min_refresh" env:"MIN_REFRESH" default:"1m" usage:"shortest interval between refreshes for unknown key IDs"`
 	// MaxStale is how long after expiry the last fetched key set stays in use
-	// while refreshing it fails. Zero selects one hour; a negative value
+	// while refreshing it fails or takes longer than a second. Zero selects one hour; a negative value
 	// rejects every token once the key set expires and cannot be refreshed.
 	MaxStale time.Duration `toml:"max_stale" json:"max_stale" env:"MAX_STALE" default:"1h" usage:"how long an expired key set stays in use while refreshing fails; negative for not at all"`
 	// AllowHTTP permits a plain http URL whose host is not a loopback
@@ -66,6 +66,10 @@ const (
 	// jwksRetryDelay is the pause after a failed fetch, unless MinRefresh is
 	// shorter, so an unavailable issuer is not asked on every request.
 	jwksRetryDelay = 5 * time.Second
+	// jwksPatience is how long a fetch may run before lookups of keys in the
+	// expired set stop waiting for it. A fetch that answers sooner decides,
+	// so a key the issuer has withdrawn is not accepted.
+	jwksPatience = time.Second
 )
 
 type remoteKeys struct {
@@ -84,8 +88,9 @@ type remoteKeys struct {
 }
 
 type jwksRefresh struct {
-	done chan struct{}
-	err  error
+	started time.Time
+	done    chan struct{}
+	err     error
 }
 
 type verificationKey struct {
@@ -165,7 +170,9 @@ func newRemoteKeys(rawURL string, cfg JWKSConfig, invalid error) *remoteKeys {
 func (s *remoteKeys) check() error { return errors.Join(s.urlErr, s.cfgErr) }
 
 // Key resolves kid for alg, refreshing the cached key set when it has expired
-// or, within the rate limit, when it lacks kid.
+// or, within the rate limit, when it lacks kid. It waits for the refresh,
+// but no longer than until jwksPatience after its start if the expired set
+// has the key and is within MaxStale.
 func (s *remoteKeys) Key(ctx context.Context, kid, alg string) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -180,18 +187,32 @@ func (s *remoteKeys) Key(ctx context.Context, kid, alg string) (any, error) {
 	}
 	call := s.call
 	if call == nil && !now.Before(s.retry) && (!fresh || now.Sub(s.fetched) >= s.cfg.MinRefresh) {
-		call = &jwksRefresh{done: make(chan struct{})}
+		call = &jwksRefresh{started: time.Now(), done: make(chan struct{})}
 		s.call = call
 		go s.refresh(context.WithoutCancel(ctx), call)
 	}
 	failure := s.failure
+	stale := now.Before(s.expires.Add(s.cfg.MaxStale))
 	s.mu.Unlock()
 	if call == nil {
 		return s.resolve(kid, alg, failure)
 	}
+	var patience <-chan time.Time // never fires without a stale key to use
+	if _, err := key.forAlgorithm(alg); stale && err == nil {
+		timer := time.NewTimer(jwksPatience - time.Since(call.started))
+		defer timer.Stop()
+		patience = timer.C
+	}
 	select {
 	case <-ctx.Done():
 		return nil, context.Cause(ctx)
+	case <-patience:
+		select {
+		case <-call.done: // both were ready
+			return s.resolve(kid, alg, call.err)
+		default:
+			return key.forAlgorithm(alg)
+		}
 	case <-call.done:
 		if ctx.Err() != nil {
 			return nil, context.Cause(ctx)

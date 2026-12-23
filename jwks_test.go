@@ -587,3 +587,95 @@ func TestJWKSDropsAmbiguousKeyIDs(t *testing.T) {
 		}
 	}
 }
+
+// While the issuer hangs, a known key is used after at most a second,
+// counted from the start of the refresh, and a single request is under way.
+func TestJWKSHangingRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var hanging atomic.Bool
+		client, count := jwksServer("", func(r *http.Request) error {
+			if hanging.Load() {
+				<-r.Context().Done()
+				return r.Context().Err()
+			}
+			return nil
+		})
+		s := JWKS("https://issuer.example/keys", JWKSConfig{Client: client, TTL: time.Minute})
+		lookup := func(ctx context.Context, kid, alg string) (time.Duration, error) {
+			start := time.Now()
+			_, err := s.Key(ctx, kid, alg)
+			return time.Since(start), err
+		}
+		if _, err := lookup(t.Context(), "orders", "EdDSA"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		hanging.Store(true)
+		short, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		if d, err := lookup(short, "orders", "EdDSA"); err != nil || d != time.Second {
+			t.Fatalf("first lookup: %v after %v, want the old key after 1s", err, d)
+		}
+		if d, err := lookup(t.Context(), "orders", "EdDSA"); err != nil || d != 0 {
+			t.Fatalf("second lookup: %v after %v, want the old key at once", err, d)
+		}
+		// Neither a key ID nor an algorithm that is new can be answered
+		// before the refresh ends, 10 seconds after it started.
+		if d, err := lookup(t.Context(), "unknown", "EdDSA"); !errors.Is(err, context.DeadlineExceeded) || d != 9*time.Second {
+			t.Fatalf("unknown key: %v after %v, want the fetch error after 9s", err, d)
+		}
+		time.Sleep(jwksRetryDelay)
+		if d, err := lookup(t.Context(), "orders", "ES256"); !errors.Is(err, ErrUnauthenticated) || d != jwksRequestTimeout {
+			t.Fatalf("other algorithm: %v after %v", err, d)
+		}
+		if count.Load() != 3 {
+			t.Fatalf("requests %d, want 3", count.Load())
+		}
+		// Past MaxStale the old key is not used, so a lookup waits.
+		time.Sleep(time.Hour)
+		if d, err := lookup(t.Context(), "orders", "EdDSA"); !errors.Is(err, context.DeadlineExceeded) || d != jwksRequestTimeout {
+			t.Fatalf("after MaxStale: %v after %v", err, d)
+		}
+	})
+}
+
+// A key that the issuer has withdrawn is refused as soon as a refresh that
+// takes less than a second says so.
+func TestJWKSSlowRefreshWithdrawsKey(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		kid, delay := "orders", time.Duration(0)
+		client := &http.Client{Transport: transport(func(*http.Request) (*http.Response, error) {
+			name := kid
+			time.Sleep(delay)
+			w := httptest.NewRecorder()
+			fmt.Fprintf(w, `{"keys":[%s]}`, okp(name))
+			return w.Result(), nil
+		})}
+		s := JWKS("https://issuer.example/keys", JWKSConfig{Client: client, TTL: time.Minute})
+		if _, err := s.Key(t.Context(), "orders", "EdDSA"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		kid, delay = "next", 999*time.Millisecond
+		if _, err := s.Key(t.Context(), "orders", "EdDSA"); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("withdrawn key: %v", err)
+		}
+		if _, err := s.Key(t.Context(), "next", "EdDSA"); err != nil {
+			t.Fatal(err)
+		}
+		// One that takes longer goes on in the background.
+		time.Sleep(time.Minute)
+		kid, delay = "last", 3*time.Second
+		if _, err := s.Key(t.Context(), "next", "EdDSA"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if _, err := s.Key(t.Context(), "next", "EdDSA"); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("withdrawn key after the refresh: %v", err)
+		}
+		if _, err := s.Key(t.Context(), "last", "EdDSA"); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

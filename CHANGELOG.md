@@ -6,6 +6,10 @@
 
 - Package `otp`: standard-library-only HOTP (RFC 4226) and TOTP (RFC 6238) one-time passwords (`NewHOTP`, `NewTOTP`, `SHA1`/`SHA256`/`SHA512`, 6 or 8 digits, configurable period and skew, constant-time verification and `VerifyAfter` replay protection returning the matched time step), secret generation and tolerant Base32 encoding (`GenerateSecret`, `EncodeSecret`, `DecodeSecret`), `otpauth://` URI building and parsing (`URI.Format`, `ParseURI`, `TOTP.URI`, `HOTP.URI`), and single-use Crockford Base32 recovery codes with normalization, SHA-256 or HMAC-SHA-256 hashing, and constant-time verification (`GenerateRecoveryCodes`, `NormalizeRecoveryCode`, `HashRecoveryCode`, `HashRecoveryCodeKeyed`, `VerifyRecoveryCode`, `VerifyRecoveryCodeKeyed`).
 
+### Changed
+
+- `JWKS` and `OIDC`: once the key set has expired, a token whose key is in it, within `MaxStale`, waits for a refresh for at most one second from the start of the refresh. After that the previous key is used and the refresh goes on in the background. An issuer that accepted connections and did not answer held up every request for up to ten seconds, and failed those with a shorter deadline. A refresh that takes less than a second still decides, so a withdrawn key is accepted no longer than before then; with a slower one it is accepted until the refresh ends. Key IDs that are not in the set wait for the refresh as before.
+
 ## [0.9.2] - 2026-12-22
 
 Released as `v0.9.2`.
