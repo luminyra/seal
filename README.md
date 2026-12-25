@@ -587,6 +587,11 @@ Keys are 32 random bytes in base64, as `safe.GenerateKey` or `openssl rand
 `id:`. Rotate by putting a new key first, sealing stale values again, then
 dropping the old key. `NewKeyring(keys ...safe.Key)` takes them in code.
 
+`safe.Config` is the same as a section of a service's configuration: `key` or
+`key_file`, `key_id`, and `previous` keys by ID. Its `Keyring` method returns
+the keyring, and names the setting at fault in its errors; add `WithScheme` for
+a label of the service's own.
+
 `SealStringStrict` and `OpenStringStrict` authenticate even empty plaintext. The strict reader rejects an empty ciphertext.
 For a rotation batch, call `ResealStringStrict(sealed, ad)`. On success, write the returned ciphertext only when changed and the stored value still matches the old ciphertext. A retry authenticates even a current-key value.
 

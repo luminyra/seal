@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `safe.Config`: the keys of a keyring as a section of a service's configuration, `key` or `key_file`, `key_id` and the `previous` keys by ID, whose `Keyring` method returns the keyring and names the setting at fault in its errors.
+
 ## [0.10.0] - 2026-12-23
 
 Released as `v0.10.0`.
