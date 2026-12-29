@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-29
+
+Released as `v0.11.1`.
+
+### Dependencies
+
+- [`seal`](https://github.com/luminyra/seal/compare/v0.11.0...v0.11.1) updates its Go module dependencies, including `mint v0.2.1`.
+
 ## [0.11.0] - 2026-12-27
 
 Released as `v0.11.0`.
